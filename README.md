@@ -5,7 +5,8 @@
 Ready-to-install zips (macOS universal Intel + Apple Silicon, Windows 64-bit) are on this repository's
 **Releases** page. Every push to `main` rebuilds everything (**Actions** tab); to publish a new version, create a
 release on GitHub (**Releases > Draft a new release**, new tag `vX.Y.Z`) and the zips are built and attached to it
-automatically. Installation steps are in the README file inside the zip.
+automatically. Alternatively: **Actions > Build > Run workflow** and type the new tag in *release_tag*.
+Installation steps are in the README file inside the zip.
 
 JUCE plugin (AU, VST3, Standalone) + dependency-free C++17 DSP engine.
 
