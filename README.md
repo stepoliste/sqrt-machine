@@ -1,137 +1,137 @@
-# SQRT machine (motore "grana") — synth additivo per pad, drone e glitch
+# SQRT machine ("grana" engine) — additive synth for pads, drones and glitch
 
 ## Download
 
-Gli zip pronti da installare (macOS universale Intel + Apple Silicon, Windows 64 bit) sono nella pagina
-**Releases** di questa repo. Ogni push su `main` ricompila tutto (tab **Actions**); per una nuova release basta
-creare un tag `vX.Y.Z` (es. `git tag v1.0.0 && git push --tags`). Istruzioni di installazione nel file LEGGIMI dentro lo zip.
+Ready-to-install zips (macOS universal Intel + Apple Silicon, Windows 64-bit) are on this repository's
+**Releases** page. Every push to `main` rebuilds everything (**Actions** tab); to publish a new release just
+push a tag `vX.Y.Z` (e.g. `git tag v1.0.0 && git push --tags`). Installation steps are in the README file inside the zip.
 
+JUCE plugin (AU, VST3, Standalone) + dependency-free C++17 DSP engine.
 
-Plugin JUCE (AU, VST3, Standalone) + motore DSP in C++17 senza dipendenze.
+## Building
 
-## Compilare e installare (Mac)
-
-Servono gli Xcode Command Line Tools (`xcode-select --install`) e CMake (`brew install cmake`).
+On a Mac you need the Xcode Command Line Tools (`xcode-select --install`) and CMake (`brew install cmake`);
+on Windows, Visual Studio 2022 and CMake.
 
 ```
-cd ~/Desktop/VST_artifacts
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release -j8
 ```
 
-La prima volta scarica JUCE 8.0.4 (serve internet). A fine build il plugin viene copiato da solo in
-`~/Library/Audio/Plug-Ins/Components` (AU) e `~/Library/Audio/Plug-Ins/VST3` (VST3); la versione Standalone è in
-`build/SqrtMachine_artefacts/Release/Standalone/` ("SQRT machine.app"). Il binario è per l'architettura del Mac che compila.
-Per usare una copia di JUCE già presente: `-DJUCE_DIR=/percorso/JUCE`.
+The first configure downloads JUCE 8.0.4 (internet needed). After the build the plugin is copied automatically to
+`~/Library/Audio/Plug-Ins/Components` (AU) and `~/Library/Audio/Plug-Ins/VST3` (VST3) on a Mac, or
+`C:\Program Files\Common Files\VST3` on Windows (`-DGRANA_COPY_PLUGIN=OFF` disables that); the Standalone is in
+`build/SqrtMachine_artefacts/Release/Standalone/`. The binary targets the building machine's architecture; add
+`-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"` for a universal Mac build.
+To reuse an existing JUCE checkout: `-DJUCE_DIR=/path/to/JUCE`.
 
-## Come si usa
+## How to use it
 
-- **PARTIALS**: disegna col mouse per dare il livello alle parziali (32, su un righello in ottave).
-  Alt (⌥) + trascina orizzontale su una parziale = la riaccordi (shift = fine). Doppio click = muta/riattiva.
-  Click destro = reset intonazioni, reset detune, svuota tutto.
-- **SUB** (pannello Spectrum) = una sinusoide un'ottava o due (**SUB OCT**) sotto la nota. Sta esattamente dove starebbe
-  una parziale di ratio 1/2 o 1/4, quindi segue STRETCH (anche dall'LFO) e SHIFT come il resto dello spettro, più
-  pitch, glide e bend. Sotto i 12 Hz si spegne (niente DC). Non entra nel buffer dei grani.
-- **SHIMMER** (pannello Colour) = ogni parziale "luccica" per conto suo: picchi fino a +6 dB e uno spostamento nello
-  stereo, a potenza media costante (il volume non cala). Le parziali alte luccicano di più e più veloci;
-  **SHM RATE** è la velocità della fondamentale.
-- **SOURCE** carica uno spettro di partenza (36 sorgenti in gruppi: Waves, Organs & voices,
-  Metal & glass, Spectral, Chords);
-  **MUTATE** la varia a caso; **FREEZE** congela il buffer dei grani e lo spettro degli artifacts.
-- **Program < 01 >**: 24 preset (pad, drone, campane, glitch; click sul numero per la lista). Lo stato (parametri e
-  parziali disegnate) si salva col progetto. I progetti salvati con la versione a 4 scene riaprono con la scena 1.
-- Valori: trascina su/giù (shift = fine), rotellina, doppio click = valore di default. La finestra si ridimensiona dall'angolo.
-- **Filter**: Low 12, Low 24, Band, High, Notch, con DRIVE (saturazione prima del filtro), inviluppo e key tracking.
-- Sustain pedal supportato.
+- **PARTIALS**: draw with the mouse to set the level of the partials (32, on an octave ruler).
+  Alt (⌥) + horizontal drag on a partial = retune it (shift = fine). Double-click = mute/unmute.
+  Right-click = reset tunings, reset detune, clear all.
+- **SUB** (Spectrum panel) = a sine one or two octaves (**SUB OCT**) below the note. It sits exactly where a partial with
+  ratio 1/2 or 1/4 would be, so it follows STRETCH (also from the LFO) and SHIFT like the rest of the spectrum, plus
+  pitch, glide and bend. Below 12 Hz it switches off (no DC). It does not go into the grain buffer.
+- **SHIMMER** (Colour panel) = every partial "glints" on its own: peaks up to +6 dB and a movement in the stereo
+  field, at constant average power (the level does not drop). Upper partials glint more and faster;
+  **SHM RATE** is the speed of the fundamental.
+- **SOURCE** loads a starting spectrum (36 sources in groups: Waves, Organs & voices, Metal & glass, Spectral, Chords);
+  **MUTATE** varies it at random; **FREEZE** freezes the grain buffer and the artifacts spectrum.
+- **Program < 01 >**: 24 presets (pads, drones, bells, glitch; click the number for the list). The state (parameters and
+  drawn partials) is saved with the project. Projects saved with the older 4-scene version reopen with scene 1.
+- Values: drag up/down (shift = fine), mouse wheel, double-click = default value. The window resizes from the corner.
+- **Filter**: Low 12, Low 24, Band, High, Notch, with DRIVE (saturation before the filter), envelope and key tracking.
+- Sustain pedal supported.
 
-## Struttura
+## Structure
 
 ```
-   parziali disegnate (32) ─► stretch, tilt, odd/even, sieve, shimmer ─► per voce
-                                                                         │
-                                                                         ▼
-     banco additivo (≤ 32 oscillatori/voce) ─┬───────────────────► mix ─► SVF ─► amp env ─┐
-     SUB (sinusoide, segue stretch/shift) ───┼───────────────────►─┘                      │
-                                             └─► buffer live ─► granulare ─┘              │
+   drawn partials (32) ─► stretch, tilt, odd/even, sieve, shimmer ─► per voice
+                                                                     │
+                                                                     ▼
+     additive bank (≤ 32 oscillators/voice) ─┬───────────────────► mix ─► SVF ─► amp env ─┐
+     SUB (sine, follows stretch/shift) ──────┼───────────────────►─┘                      │
+                                             └─► live buffer ─► granular ─┘               │
                                                                                           ▼
-                                                                                  Σ 8 voci
+                                                                                  Σ 8 voices
                                                                                           ▼
    artifacts (STFT) ─► ST stutter ─► CR bitcrush ─► CHR chorus ─► DLY delay ─► RVB reverb ─► OUT width ─► volume
 ```
 
-## Budget CPU
+## CPU budget
 
-| | prima | ora |
+| | before | now |
 |---|---|---|
-| voci | 10 | 8 |
-| parziali per voce | 64 | 32 |
-| oscillatori max | 640 | 256 |
-| grani per voce | 32 | 16 |
-| spettri calcolati | 1 per blocco | 1, solo quando cambia, condiviso da tutte le voci |
+| voices | 10 | 8 |
+| partials per voice | 64 | 32 |
+| max oscillators | 640 | 256 |
+| grains per voice | 32 | 16 |
+| spectra computed | 1 per block | 1, only when it changes, shared by all voices |
 
-Parziali a guadagno zero, voci ferme ed effetti con mix 0 non costano niente.
-Ottimizzazioni: banco oscillatori a fasori rotanti in SIMD (4 parziali alla volta, niente tabelle per campione),
-solo le parziali udibili vengono calcolate, spettro ricalcolato solo quando cambia, coefficienti degli inviluppi
-una volta per blocco, granulare grano per grano, FFT con atan2/seno veloci, effetti saltati quando il mix è 0.
+Zero-gain partials, idle voices and effects with mix 0 cost nothing.
+Optimisations: SIMD rotating-phasor oscillator bank (4 partials at a time, no per-sample tables),
+only audible partials are computed, spectrum recomputed only when it changes, envelope coefficients
+once per block, grain-by-grain granular, FFT with fast atan2/sine, effects skipped when their mix is 0.
 
-Misure di `render_demo` (48 kHz, un core):
+`render_demo` measurements (48 kHz, one core):
 
-| scenario | versione 1 | ora |
+| scenario | version 1 | now |
 |---|---|---|
-| 8 voci × 32 parziali + shimmer, chorus, delay, reverb | n/d | ≈ 3% |
-| caso peggiore (granulare denso, FFT 4096 con tutti gli artifacts, + stutter e crush) | ≈ 20% (senza effetti) | ≈ 7.5% (con tutti gli effetti) |
+| 8 voices × 32 partials + shimmer, chorus, delay, reverb | n/a | ≈ 3% |
+| worst case (dense granular, FFT 4096 with all artifacts, + stutter and crush) | ≈ 20% (no effects) | ≈ 7.5% (all effects) |
 
-## Moduli
+## Modules
 
-| file | cosa fa |
+| file | what it does |
 |---|---|
-| `spectrum.*` | tabelle di parziali disegnabili; init sine/saw/square/bell/chord; `mutate` (bottone MUTATE); render con stretch, tilt, odd/even, sieve, count |
-| `granular.*` | nuvola di grani per voce: sorgente **live** (la voce stessa, congelabile) o **sample** |
-| `artifacts.*` | STFT: **hold** a tempo (RATE 1/16…), freeze, octave (±4 ottave), smooth, crush spettrale, scramble, lossy |
-| `fx.*` | **ST** stutter a tempo (size, chance, reverse), **CR** bitcrush (bits, down, mix), **CHR** chorus (una manopola + rate), **DLY** ping-pong a tempo (time, feedback, tone, mix), **RVB** FDN 8 linee modulato (size fino a ~40 s, damp, mix), **OUT** width |
-| `fft.*` | FFT radix-2 iterativa |
-| `engine.*` | 8 voci, banco oscillatori SIMD, glide, bend, ADSR ampiezza e filtro, filtro SVF Low 12/Low 24/Band/High/Notch con drive e key track, LFO, catena effetti |
+| `spectrum.*` | drawable partial tables; init sine/saw/square/bell/chord; `mutate` (MUTATE button); render with stretch, tilt, odd/even, sieve, count |
+| `granular.*` | per-voice grain cloud: **live** source (the voice itself, freezable) or **sample** |
+| `artifacts.*` | STFT: tempo-synced **hold** (RATE 1/16…), freeze, octave (±4 octaves), smooth, spectral crush, scramble, lossy |
+| `fx.*` | **ST** tempo-synced stutter (size, chance, reverse), **CR** bitcrush (bits, down, mix), **CHR** chorus (one knob + rate), **DLY** tempo-synced ping-pong (time, feedback, tone, mix), **RVB** modulated 8-line FDN (size up to ~40 s, damp, mix), **OUT** width |
+| `fft.*` | iterative radix-2 FFT |
+| `engine.*` | 8 voices, SIMD oscillator bank, glide, bend, amp and filter ADSR, SVF filter Low 12/Low 24/Band/High/Notch with drive and key tracking, LFO, effects chain |
 
-I parametri in `engine_params` sono raggruppati come i pannelli del prototipo
+The parameters in `engine_params` are grouped like the panels of the prototype
 (Spectrum, Colour, GRN, Filter, Pitch, Amp Env, Filter Env, LFO, FFT//Artifacts, ST, CR, CHR, DLY, RVB, OUT).
 
-## Thread
+## Threads
 
 - **audio**: `engine_set_params`, `engine_set_transport`, `engine_note_on/off`, `engine_all_notes_off`, `engine_pitch_bend`, `engine_process`.
-- **message/UI**: `engine_publish_table` (spin lock lato UI, try-lock lato audio), `engine_publish_sample` (triple buffer),
-  `engine_read_partials` (atomics: le parziali che suonano ora).
+- **message/UI**: `engine_publish_table` (spin lock on the UI side, try-lock on the audio side), `engine_publish_sample` (triple buffer),
+  `engine_read_partials` (atomics: the partials playing right now).
 
-Nessuna allocazione e nessun lock bloccante sul thread audio.
+No allocations and no blocking locks on the audio thread.
 
-## Plugin (cartella `plugin/`)
+## Plugin (`plugin/` folder)
 
-| file | cosa fa |
+| file | what it does |
 |---|---|
-| `Params.*` | tutti i parametri (APVTS, automatizzabili) e la lettura lock-free verso `engine_params` |
-| `Presets.*` | i 24 programmi e le sorgenti del menu SOURCE |
-| `PluginProcessor.*` | voci MIDI e sustain, BPM e posizione della song dal DAW, stato salvato (parametri + parziali disegnate) |
-| `PluginEditor.*` | la finestra: layout del prototipo, scalabile |
-| `Widgets.*` | look "vecchio Mac": pannelli a righe, caselle valore, menu, editor delle parziali |
+| `Params.*` | all parameters (APVTS, automatable) and the lock-free read into `engine_params` |
+| `Presets.*` | the 24 programs and the SOURCE menu sources |
+| `PluginProcessor.*` | MIDI voices and sustain, BPM and song position from the DAW, saved state (parameters + drawn partials) |
+| `PluginEditor.*` | the window: prototype layout, scalable |
+| `Widgets.*` | "classic Mac" look: striped panels, value boxes, menus, partial editor |
 
-Il font è ChicagoFLF (`resources/ChicagoFLF.ttf`, pubblico dominio, di Robin Casady). Per usare un altro font basta
-sostituire quel file con uno con lo stesso nome.
-La latenza riportata al DAW è fissa (1024 campioni, la FFT degli artifacts), così il DAW la compensa sempre.
+The font is ChicagoFLF (`resources/ChicagoFLF.ttf`, public domain, by Robin Casady). To use another font just
+replace that file with one of the same name.
+The latency reported to the DAW is fixed (1024 samples, the artifacts FFT), so the DAW always compensates it.
 
-## Build e test
+## Build and test
 
 ```
 cmake -B build -DGRANA_BUILD_PLUGIN=OFF && cmake --build build && ./build/render_demo
 ```
 
-Con `-DGRANA_BUILD_PLUGIN_CHECK=ON` si compila anche `PluginCheck`, che suona tutti i preset senza DAW,
-verifica il salvataggio dello stato e salva un PNG della finestra.
+With `-DGRANA_BUILD_PLUGIN_CHECK=ON` it also builds `PluginCheck`, which plays every preset without a DAW,
+checks the state round trip and saves a PNG of the window.
 
-`render_demo` verifica lo STFT, la tabella disegnata, il decadimento del reverb, controlla NaN e picchi,
-misura la CPU e scrive `grana_demo.wav` (28 s: pad con shimmer, chorus e reverb, poi una parte
-glitch su una campana con stutter, bitcrush e hold spettrale).
+`render_demo` checks the STFT, the drawn table and the reverb decay, looks for NaNs and peaks,
+measures CPU and writes `grana_demo.wav` (28 s: a pad with shimmer, chorus and reverb, then a glitch
+part on a bell with stutter, bitcrush and spectral hold).
 
-## Prossimi passi
+## Next steps
 
-- hold degli artifacts agganciato alla griglia del DAW (ora conta dal play)
+- artifacts hold locked to the DAW grid (now it counts from play)
 - MPE
-- caricamento di un sample per il granulare (il motore lo supporta già: `engine_publish_sample`)
+- loading a sample for the granular (the engine already supports it: `engine_publish_sample`)
