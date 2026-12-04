@@ -1,4 +1,4 @@
-# SQRT machine ("grana" engine) — additive synth for pads, drones and glitch
+# SQRT machine — additive synthesis for pads, drones and glitch
 
 ## Download
 
