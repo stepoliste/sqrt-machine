@@ -168,6 +168,15 @@ void GranaProcessor::setTable (const spectrum_table& t)
         engine_publish_table (synth, &t);
 }
 
+void GranaProcessor::readArp (float* levels)
+{
+    const juce::SpinLock::ScopedLockType lock (engineLock);
+    if (synth != nullptr)
+        engine_read_arp (synth, levels);
+    else
+        std::fill (levels, levels + SPECTRUM_PARTIALS, 0.0f);
+}
+
 void GranaProcessor::mutateTable()
 {
     auto t = getTable();
@@ -246,7 +255,16 @@ void GranaProcessor::setStateInformation (const void* data, int sizeInBytes)
     tree.removeChild (oldScenes, nullptr);
     tree.removeProperty ("table", nullptr);
     tree.removeProperty ("editScene", nullptr);
+    // parameters the project does not know yet (LFO 2, ARP, artifacts mode) start from their defaults
+    std::vector<juce::RangedAudioParameter*> unknown;
+    for (auto* p : getParameters())
+        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p))
+            if (! tree.getChildWithProperty ("id", ranged->paramID).isValid())
+                unknown.push_back (ranged);
+
     state.replaceState (tree);
+    for (auto* p : unknown)
+        p->setValueNotifyingHost (p->getDefaultValue());
 
     {
         const juce::ScopedLock lock (tableLock);

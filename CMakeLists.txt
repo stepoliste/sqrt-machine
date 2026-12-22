@@ -39,6 +39,8 @@ endif()
 if(GRANA_BUILD_TESTS)
     add_executable(render_demo test/render_demo.cpp)
     target_link_libraries(render_demo PRIVATE grana)
+    add_executable(sound_check test/sound_check.cpp)
+    target_link_libraries(sound_check PRIVATE grana)
 endif()
 
 # ---- JUCE plugin ---------------------------------------------------------------

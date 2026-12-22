@@ -1,4 +1,5 @@
 // Headless check of the plugin: presets, audio, state round trip, and a PNG of the editor.
+#include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -6,12 +7,17 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <vector>
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter();
 
-static float render (juce::AudioProcessor& p, double seconds, bool notes)
+static std::vector<float> recorded;   // interleaved stereo of the last render, when recording
+
+static float render (juce::AudioProcessor& p, double seconds, bool notes, bool record = false)
 {
     const int block = 512;
+    recorded.clear();
     juce::AudioBuffer<float> buffer (2, block);
     juce::MidiBuffer midi;
     float peak = 0.0f;
@@ -35,6 +41,10 @@ static float render (juce::AudioProcessor& p, double seconds, bool notes)
                     return -1.0f;
                 peak = std::max (peak, std::abs (v));
             }
+        if (record)
+            for (int i = 0; i < block; ++i)
+                for (int c = 0; c < 2; ++c)
+                    recorded.push_back (buffer.getSample (c, i));
     }
     return peak;
 }
@@ -52,7 +62,33 @@ int main (int argc, char** argv)
         proc->setCurrentProgram (i);
         proc->prepareToPlay (48000.0, 512);
         const auto t0 = juce::Time::getMillisecondCounterHiRes();
-        const float peak = render (*proc, 6.0, true);
+        const char* wavDir = std::getenv ("PRESET_WAV_DIR");
+        const float peak = render (*proc, 6.0, true, wavDir != nullptr);
+        if (wavDir != nullptr)
+        {
+            juce::File f = juce::File (wavDir).getChildFile (juce::String (i + 1).paddedLeft ('0', 2) + " "
+                                                             + proc->getProgramName (i) + ".wav");
+            f.deleteFile();
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (new juce::FileOutputStream (f), 48000.0,
+                                                                                    2, 32, {}, 0));
+            juce::AudioBuffer<float> b (2, (int) recorded.size() / 2);
+            for (int n = 0; n < b.getNumSamples(); ++n)
+                for (int c = 0; c < 2; ++c)
+                    b.setSample (c, n, recorded[(size_t) (2 * n + c)]);
+            writer->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        }
+        // every LFO amount starts at 0
+        for (auto id : { "lfo_cutoff", "lfo_pos", "lfo_pitch", "lfo_stretch", "lfo_fft", "lfo2_cutoff", "lfo2_pos",
+                         "lfo2_pitch", "lfo2_stretch", "lfo2_fft" })
+        {
+            auto* lp = dynamic_cast<GranaProcessor*> (proc.get())->state.getParameter (id);
+            if (std::abs (lp->convertFrom0to1 (lp->getValue())) > 1e-6f)
+            {
+                std::printf ("  LFO amount %s is not 0\n", id);
+                ++failures;
+            }
+        }
         const double ms = juce::Time::getMillisecondCounterHiRes() - t0;
         std::printf ("program %d %-14s peak %.3f  cpu %.1f%%\n", i + 1, proc->getProgramName (i).toRawUTF8(), peak,
                      ms / 60.0);
@@ -89,6 +125,24 @@ int main (int argc, char** argv)
         const bool imported = std::abs (g->getTable().ratio[1] - std::exp2 (4.0f / 12.0f)) < 0.01f;
         std::printf ("old project import: %s\n", imported ? "ok" : "FAILED");
         failures += imported ? 0 : 1;
+
+        // a project from before LFO 2, ARP and the artifacts modes: those start from their defaults,
+        // whatever the plugin was playing before
+        for (auto id : { "arp_mode", "arp_rate", "arp_decay", "art_mode", "lfo2_shape", "lfo2_cutoff" })
+            tree.removeChild (tree.getChildWithProperty ("id", id), nullptr);
+        juce::MemoryBlock older;
+        juce::AudioProcessor::copyXmlToBinary (*tree.createXml(), older);
+        for (int i = 0; i < proc->getNumPrograms(); ++i)
+            if (proc->getProgramName (i) == "Echo Prism")
+                proc->setCurrentProgram (i);
+        g->state.getParameter ("lfo2_cutoff")->setValueNotifyingHost (1.0f);
+        proc->setStateInformation (older.getData(), (int) older.getSize());
+        const bool defaults = g->state.getParameter ("arp_mode")->getValue() == 0.0f
+                              && g->state.getParameter ("art_mode")->getValue() == 0.0f
+                              && std::abs (g->state.getParameter ("lfo2_cutoff")->convertFrom0to1 (
+                                     g->state.getParameter ("lfo2_cutoff")->getValue())) < 1e-6f;
+        std::printf ("pre-arp project import: %s\n", defaults ? "ok" : "FAILED");
+        failures += defaults ? 0 : 1;
     }
 
     // editor snapshot

@@ -15,6 +15,10 @@ extern const juce::StringArray delayNames;
 extern const float delayBeats[];
 extern const juce::StringArray lfoSyncNames;
 extern const float lfoSyncBeats[];
+extern const juce::StringArray artModeNames;
+extern const juce::StringArray arpModeNames;
+extern const juce::StringArray arpRateNames;
+extern const float arpRateBeats[];
 
 juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 

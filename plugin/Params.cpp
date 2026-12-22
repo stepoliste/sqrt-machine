@@ -15,13 +15,19 @@ const float delayBeats[] { 0.125f, 0.25f, 0.375f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f,
 const juce::StringArray lfoSyncNames { "Free", "4 bars", "2 bars", "1 bar", "1/2", "1/4", "1/8", "1/16" };
 const float lfoSyncBeats[] { 0.0f, 16.0f, 8.0f, 4.0f, 2.0f, 1.0f, 0.5f, 0.25f };
 
+const juce::StringArray artModeNames { "Hold", "Bloom", "Shuffle", "Echo", "Rewind", "Whisper", "Robot" };
+
+const juce::StringArray arpModeNames { "Off", "Up", "Down", "Up/Down", "Random", "Strum", "Strike", "Rain", "Sweep" };
+const juce::StringArray arpRateNames { "1/64", "1/32", "1/16T", "1/16", "1/8T", "1/8", "1/4T", "1/4", "1/2", "1 bar", "2 bars" };
+const float arpRateBeats[] { 0.0625f, 0.125f, 1.0f / 6.0f, 0.25f, 1.0f / 3.0f, 0.5f, 2.0f / 3.0f, 1.0f, 2.0f, 4.0f, 8.0f };
+
 namespace
 {
 // Every parameter the engine reads, in one list: the enum gives Reader its indices.
 #define GRANA_PARAMS(X) \
     X (spec_level) X (spec_partials) X (spec_stretch) X (spec_shift) X (spec_tilt) X (spec_sub) X (spec_suboct) \
     X (col_oddeven) X (col_sieve) X (col_detune) X (col_beat) X (col_shimmer) X (col_shmrate) X (col_spread) \
-    X (art_rate) X (art_amount) X (art_octave) X (art_smooth) X (art_crush) X (art_lossy) \
+    X (art_mode) X (art_rate) X (art_amount) X (art_octave) X (art_smooth) X (art_crush) X (art_lossy) \
     X (grn_level) X (grn_position) X (grn_scan) X (grn_size) X (grn_density) X (grn_spray) X (grn_jitter) \
     X (grn_reverse) X (grn_octjump) \
     X (flt_type) X (flt_cutoff) X (flt_res) X (flt_env) X (flt_key) X (flt_drive) \
@@ -29,6 +35,8 @@ namespace
     X (amp_attack) X (amp_decay) X (amp_sustain) X (amp_release) X (amp_velo) X (amp_pluck) \
     X (fen_attack) X (fen_decay) X (fen_sustain) X (fen_release) \
     X (lfo_shape) X (lfo_sync) X (lfo_rate) X (lfo_cutoff) X (lfo_pos) X (lfo_pitch) X (lfo_stretch) X (lfo_fft) \
+    X (lfo2_shape) X (lfo2_sync) X (lfo2_rate) X (lfo2_cutoff) X (lfo2_pos) X (lfo2_pitch) X (lfo2_stretch) X (lfo2_fft) \
+    X (arp_mode) X (arp_rate) X (arp_decay) X (arp_bed) X (arp_width) X (arp_human) \
     X (st_size) X (st_chance) X (st_reverse) \
     X (cr_bits) X (cr_down) X (cr_mix) \
     X (chr_mix) X (chr_rate) \
@@ -114,6 +122,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     addFloat (l, col_spread, "Spread", 0.0f, 1.0f, 0.5f);
 
     // FFT // ARTIFACTS
+    addChoice (l, art_mode, "Artifacts Mode", artModeNames, 0);
     addChoice (l, art_rate, "Artifacts Rate", artRateNames, 2);
     addFloat (l, art_amount, "Artifacts Amount", 0.0f, 1.0f, 0.0f);
     addFloat (l, art_octave, "Artifacts Octave", -4.0f, 4.0f, 0.0f);
@@ -160,15 +169,32 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     addFloat (l, fen_sustain, "Filter Sustain", 0.0f, 1.0f, 0.4f);
     addFloat (l, fen_release, "Filter Release", 1.0f, 30000.0f, 1500.0f, Fmt::ms, 1500.0f);
 
-    // LFO
-    addChoice (l, lfo_shape, "LFO Shape", { "Sine", "Triangle", "Saw", "Square", "Random" }, 0);
-    addChoice (l, lfo_sync, "LFO Sync", lfoSyncNames, 0);
-    addFloat (l, lfo_rate, "LFO Rate", 0.01f, 20.0f, 0.3f, Fmt::two, 1.0f);
-    addFloat (l, lfo_cutoff, "LFO > Cutoff", -4.0f, 4.0f, 0.0f);
-    addFloat (l, lfo_pos, "LFO > Position", -1.0f, 1.0f, 0.0f);
-    addFloat (l, lfo_pitch, "LFO > Pitch", -12.0f, 12.0f, 0.0f);
-    addFloat (l, lfo_stretch, "LFO > Stretch", -1.0f, 1.0f, 0.0f);
-    addFloat (l, lfo_fft, "LFO > Artifacts", -1.0f, 1.0f, 0.0f);
+    // LFO 1 (ids kept from the single-LFO version, so old projects load) and LFO 2; every amount starts at 0
+    const juce::StringArray lfoShapes { "Sine", "Triangle", "Saw", "Square", "Random" };
+    addChoice (l, lfo_shape, "LFO 1 Shape", lfoShapes, 0);
+    addChoice (l, lfo_sync, "LFO 1 Sync", lfoSyncNames, 0);
+    addFloat (l, lfo_rate, "LFO 1 Rate", 0.01f, 20.0f, 0.3f, Fmt::two, 1.0f);
+    addFloat (l, lfo_cutoff, "LFO 1 > Cutoff", -4.0f, 4.0f, 0.0f);
+    addFloat (l, lfo_pos, "LFO 1 > Position", -1.0f, 1.0f, 0.0f);
+    addFloat (l, lfo_pitch, "LFO 1 > Pitch", -12.0f, 12.0f, 0.0f);
+    addFloat (l, lfo_stretch, "LFO 1 > Stretch", -1.0f, 1.0f, 0.0f);
+    addFloat (l, lfo_fft, "LFO 1 > Artifacts", -1.0f, 1.0f, 0.0f);
+    addChoice (l, lfo2_shape, "LFO 2 Shape", lfoShapes, 1);
+    addChoice (l, lfo2_sync, "LFO 2 Sync", lfoSyncNames, 0);
+    addFloat (l, lfo2_rate, "LFO 2 Rate", 0.01f, 20.0f, 0.1f, Fmt::two, 1.0f);
+    addFloat (l, lfo2_cutoff, "LFO 2 > Cutoff", -4.0f, 4.0f, 0.0f);
+    addFloat (l, lfo2_pos, "LFO 2 > Position", -1.0f, 1.0f, 0.0f);
+    addFloat (l, lfo2_pitch, "LFO 2 > Pitch", -12.0f, 12.0f, 0.0f);
+    addFloat (l, lfo2_stretch, "LFO 2 > Stretch", -1.0f, 1.0f, 0.0f);
+    addFloat (l, lfo2_fft, "LFO 2 > Artifacts", -1.0f, 1.0f, 0.0f);
+
+    // ARP (harmonic arpeggiator on the drawn partials)
+    addChoice (l, arp_mode, "Arp Mode", arpModeNames, 0);
+    addChoice (l, arp_rate, "Arp Rate", arpRateNames, 3);
+    addFloat (l, arp_decay, "Arp Decay", 10.0f, 8000.0f, 600.0f, Fmt::ms, 600.0f);
+    addFloat (l, arp_bed, "Arp Bed", 0.0f, 1.0f, 0.0f);
+    addFloat (l, arp_width, "Arp Width", 1.0f, 8.0f, 1.0f, Fmt::integer, 0.0f, 1.0f);
+    addFloat (l, arp_human, "Arp Human", 0.0f, 1.0f, 0.0f);
 
     // ST
     addChoice (l, st_size, "Stutter Size", stutterNames, 2);
@@ -242,6 +268,7 @@ void Reader::fill (engine_params& p) const
     const bool frozen = get (freeze) > 0.5f;
 
     // FFT // ARTIFACTS
+    p.artifacts.mode = choiceIndex (get (art_mode), artModeNames.size());
     p.artifacts.hold_beats = artRateBeats[choiceIndex (get (art_rate), artRateNames.size())];
     p.artifacts.amount = get (art_amount);
     p.artifacts.octave = get (art_octave);
@@ -290,15 +317,32 @@ void Reader::fill (engine_params& p) const
     p.filter_sustain = get (fen_sustain);
     p.filter_release_ms = get (fen_release);
 
-    // LFO
-    p.lfo_shape = choiceIndex (get (lfo_shape), 5);
-    p.lfo_sync_beats = lfoSyncBeats[choiceIndex (get (lfo_sync), lfoSyncNames.size())];
-    p.lfo_rate_hz = get (lfo_rate);
-    p.lfo_to_cutoff_oct = get (lfo_cutoff);
-    p.lfo_to_position = get (lfo_pos);
-    p.lfo_to_pitch_semi = get (lfo_pitch);
-    p.lfo_to_stretch = get (lfo_stretch);
-    p.lfo_to_artifacts = get (lfo_fft);
+    // LFO 1, LFO 2
+    const Index lfoIds[ENGINE_LFOS][8] {
+        { lfo_shape, lfo_sync, lfo_rate, lfo_cutoff, lfo_pos, lfo_pitch, lfo_stretch, lfo_fft },
+        { lfo2_shape, lfo2_sync, lfo2_rate, lfo2_cutoff, lfo2_pos, lfo2_pitch, lfo2_stretch, lfo2_fft },
+    };
+    for (int i = 0; i < ENGINE_LFOS; ++i)
+    {
+        const Index* id = lfoIds[i];
+        auto& lfo = p.lfo[i];
+        lfo.shape = choiceIndex (get (id[0]), 5);
+        lfo.sync_beats = lfoSyncBeats[choiceIndex (get (id[1]), lfoSyncNames.size())];
+        lfo.rate_hz = get (id[2]);
+        lfo.to_cutoff_oct = get (id[3]);
+        lfo.to_position = get (id[4]);
+        lfo.to_pitch_semi = get (id[5]);
+        lfo.to_stretch = get (id[6]);
+        lfo.to_artifacts = get (id[7]);
+    }
+
+    // ARP
+    p.arp.mode = choiceIndex (get (arp_mode), arpModeNames.size());
+    p.arp.step_beats = arpRateBeats[choiceIndex (get (arp_rate), arpRateNames.size())];
+    p.arp.decay_ms = get (arp_decay);
+    p.arp.bed = get (arp_bed);
+    p.arp.width = get (arp_width);
+    p.arp.human = get (arp_human);
 
     // FX
     p.fx.stutter_beats = stutterBeats[choiceIndex (get (st_size), stutterNames.size())];

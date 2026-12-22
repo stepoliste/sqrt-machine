@@ -165,3 +165,22 @@ private:
     float lastX = 0.0f, lastY = 0.0f, grabCents = 0.0f;
     float savedAmp[SPECTRUM_PARTIALS] {};
 };
+
+// The arpeggiator's little screen: one bar per drawn partial, low to high, lit as it is struck.
+class ArpScreen : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    ArpScreen (GranaProcessor& p, juce::RangedAudioParameter& modeParam);
+    void reload();    // the drawn partials changed: new order
+    void refresh();   // poll the engine; repaints only when a bar moves
+    void paint (juce::Graphics&) override;
+
+private:
+    GranaProcessor& processor;
+    juce::RangedAudioParameter& mode;
+    spectrum_table table {};
+    int order[SPECTRUM_PARTIALS] {};
+    int count = 0;
+    int shownHeight[SPECTRUM_PARTIALS] {};
+    bool shownOn = false;
+};

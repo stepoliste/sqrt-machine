@@ -17,7 +17,7 @@ public:
     void resized() override;
 
     static constexpr int designWidth = 1280;
-    static constexpr int designHeight = 600;
+    static constexpr int designHeight = 696;
 
 private:
     // Everything is laid out at design size inside this component, then scaled as a whole.
@@ -63,11 +63,17 @@ private:
 
     Panel* partialsPanel = nullptr;
     PartialEditor* partialEditor = nullptr;
+    Panel* arpPanel = nullptr;
+    ArpScreen* arpScreen = nullptr;
+    ChoiceBox* arpMode = nullptr;
+    ChoiceBox* arpRate = nullptr;
+    ValueBox* arpKnobs[4] {};
     RetroButton* prevButton = nullptr;
     RetroButton* nextButton = nullptr;
     RetroButton* mutateButton = nullptr;
     RetroButton* freezeButton = nullptr;
-    std::vector<PanelRow> rows[4];
+    static constexpr int numRows = 5;
+    std::vector<PanelRow> rows[numRows];
 
     juce::Rectangle<int> programBox, infoArea;
     int shownTableVersion = -1, shownProgram = -1, shownNote = -2;

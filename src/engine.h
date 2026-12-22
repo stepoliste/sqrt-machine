@@ -15,6 +15,7 @@
 #define ENGINE_VOICES 8
 #define ENGINE_CONTROL_BLOCK 32
 #define ENGINE_SAMPLE_MAX (1 << 20)
+#define ENGINE_LFOS 2
 
 enum engine_filter_type {
     ENGINE_FILTER_LOW,      /* 12 dB/oct */
@@ -23,6 +24,40 @@ enum engine_filter_type {
     ENGINE_FILTER_HIGH,
     ENGINE_FILTER_NOTCH,
     ENGINE_FILTER_COUNT
+};
+
+/* Harmonic arpeggiator: patterns that strike the drawn partials one by one, or all together. */
+enum engine_arp_mode {
+    ENGINE_ARP_OFF,
+    ENGINE_ARP_UP,       /* low to high, WIDTH neighbours per step */
+    ENGINE_ARP_DOWN,
+    ENGINE_ARP_UPDOWN,
+    ENGINE_ARP_RANDOM,
+    ENGINE_ARP_STRUM,    /* every step runs through all partials, like a harp; WIDTH = how slow */
+    ENGINE_ARP_STRIKE,   /* every step strikes all partials at once, upper ones ring shorter (mallet) */
+    ENGINE_ARP_RAIN,     /* partials fall at random times, about WIDTH per step */
+    ENGINE_ARP_SWEEP,    /* a soft spotlight glides up and down the partials, WIDTH wide */
+    ENGINE_ARP_COUNT
+};
+
+struct engine_arp_params {
+    int   mode;
+    float step_beats;   /* one step, in beats */
+    float decay_ms;     /* ring time of a struck partial, to -60 dB */
+    float bed;          /* 0..1, level of the partials between strikes (1 = arpeggio inaudible) */
+    float width;        /* 1..8, see the modes */
+    float human;        /* 0..1, random accents and timing */
+};
+
+struct engine_lfo_params {
+    int   shape;
+    float rate_hz;
+    float sync_beats;   /* > 0 overrides rate: one cycle every n beats */
+    float to_cutoff_oct;
+    float to_position;
+    float to_pitch_semi;
+    float to_stretch;
+    float to_artifacts;
 };
 
 /* Grouped like the prototype's panels. Everything here is meant for the APVTS. */
@@ -55,15 +90,11 @@ struct engine_params {
     float velocity_amount;  /* 0..1 */
     float filter_attack_ms, filter_decay_ms, filter_sustain, filter_release_ms;
 
-    /* LFO */
-    int   lfo_shape;
-    float lfo_rate_hz;
-    float lfo_sync_beats;   /* > 0 overrides rate: one cycle every n beats */
-    float lfo_to_cutoff_oct;
-    float lfo_to_position;
-    float lfo_to_pitch_semi;
-    float lfo_to_stretch;
-    float lfo_to_artifacts;
+    /* LFO 1, LFO 2: their amounts add up on each destination */
+    struct engine_lfo_params lfo[ENGINE_LFOS];
+
+    /* ARP */
+    struct engine_arp_params arp;
 
     /* FFT // ARTIFACTS */
     struct artifacts_params artifacts;
@@ -95,4 +126,5 @@ int  engine_latency(const struct engine *e);
 void    engine_publish_table(struct engine *e, const struct spectrum_table *t);   /* the drawn partials */
 int64_t engine_publish_sample(struct engine *e, const float *mono, int64_t length, float sample_rate, int root_note);
 void    engine_read_partials(struct engine *e, float *gain_out);   /* SPECTRUM_PARTIALS values, what plays now */
+void    engine_read_arp(struct engine *e, float *level_out);      /* SPECTRUM_PARTIALS strike levels 0..1, newest voice */
 

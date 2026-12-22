@@ -51,6 +51,9 @@ public:
 
     int getLastNote() const { return lastNote.load(); }
 
+    // strike levels of the arpeggiator on the newest voice, SPECTRUM_PARTIALS values
+    void readArp (float* levels);
+
 private:
     void publishTable();
 

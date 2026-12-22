@@ -8,7 +8,8 @@ constexpr int titleBarHeight = 20;
 constexpr int topBarBottom = 52;
 constexpr int row1Y = 58, row1H = 150;
 constexpr int rowH = 90;
-constexpr int rowY[4] { 214, 310, 406, 502 };
+constexpr int rowY[5] { 214, 310, 406, 502, 598 };
+constexpr int arpWidth = 300;
 const char* const productTitle = "SQRT MACHINE";
 } // namespace
 
@@ -96,6 +97,25 @@ void GranaEditor::buildRows()
     partialEditor = &make<PartialEditor> (proc);
     partialEditor->setTooltip ("Draw to set levels. Alt-drag a partial to retune it. Double-click mutes. Right-click for more.");
 
+    // ---- row 1, right: the harmonic arpeggiator
+    arpPanel = &panel ("Harmonic Arp", true);
+    arpMode = &choice ("arp_mode", "MODE");
+    arpMode->setTooltip ("Patterns that strike the drawn partials: Up, Down, Up/Down, Random, Strum (harp sweep), "
+                         "Strike (all at once, mallet), Rain (random drops), Sweep (a gliding spotlight)");
+    arpRate = &choice ("arp_rate", "RATE");
+    arpRate->setTooltip ("One step, in time with the song");
+    arpScreen = &make<ArpScreen> (proc, param ("arp_mode"));
+    arpScreen->setTooltip ("The drawn partials from low to high, as the arpeggio strikes them");
+    arpKnobs[0] = &knob ("arp_decay", "DECAY");
+    arpKnobs[0]->setTooltip ("How long a struck partial rings (Strike: the high ones ring shorter)");
+    arpKnobs[1] = &knob ("arp_bed", "BED");
+    arpKnobs[1]->setTooltip ("Level of the partials between strikes: 0 = pure arpeggio, 1 = the full sound");
+    arpKnobs[2] = &knob ("arp_width", "WIDTH");
+    arpKnobs[2]->setTooltip ("Up/Down/Random: partials per step. Strum: how slow the sweep. Rain: drops per step. "
+                             "Sweep: width of the spotlight");
+    arpKnobs[3] = &knob ("arp_human", "HUMAN");
+    arpKnobs[3]->setTooltip ("Random accents and a little late timing");
+
     // ---- row 2: Spectrum, Colour, FFT // Artifacts
     {
         auto& source = make<ChoiceBox> ("SOURCE", "Load...", sources::names(), [this] (int i)
@@ -119,6 +139,10 @@ void GranaEditor::buildRows()
         shimmer.setTooltip ("Partials glint and drift in the stereo field, the high ones most");
         auto& shimmerRate = knob ("col_shmrate", "SHM RATE");
         shimmerRate.setTooltip ("Glint speed of the fundamental; higher partials glint faster");
+        auto& artMode = choice ("art_mode", "MODE");
+        artMode.setTooltip ("Hold: spectral sample & hold. Bloom: notes keep ringing into a wash. Shuffle: bands trade "
+                            "places. Echo: every frequency echoes on its own delay. Rewind: plays the last RATE backwards. "
+                            "Whisper: turns into breath. Robot: metallic buzz");
 
 
         Row row {
@@ -130,7 +154,7 @@ void GranaEditor::buildRows()
                                    { &knob ("col_detune", "DETUNE") }, { &knob ("col_beat", "BEAT") },
                                    { &shimmer }, { &shimmerRate },
                                    { &knob ("col_spread", "SPREAD") } } },
-            { &panel ("FFT//Artifacts", true), { { &choice ("art_rate", "RATE"), nullptr, 1.9f, true },
+            { &panel ("FFT//Artifacts", true), { { &artMode, &choice ("art_rate", "RATE"), 1.9f, true },
                                                  { &knob ("art_amount", "AMOUNT") }, { &knob ("art_octave", "OCTAVE") },
                                                  { &knob ("art_smooth", "SMOOTH") }, { &knob ("art_crush", "CRUSH") },
                                                  { &knob ("art_lossy", "LOSSY") } } },
@@ -138,7 +162,7 @@ void GranaEditor::buildRows()
         rows[0] = std::move (row);
     }
 
-    // ---- row 3: GRN, Filter, Pitch
+    // ---- row 3: GRN, Filter
     rows[1] = Row {
         { &panel ("GRN"), { { &knob ("grn_level", "LEVEL") }, { &knob ("grn_position", "POSITION") },
                             { &knob ("grn_scan", "SCAN") }, { &knob ("grn_size", "SIZE") },
@@ -148,26 +172,36 @@ void GranaEditor::buildRows()
         { &panel ("Filter"), { { &choice ("flt_type", "TYPE"), nullptr, 1.9f, true }, { &knob ("flt_cutoff", "CUTOFF") },
                                { &knob ("flt_res", "RES") }, { &knob ("flt_env", "ENV") }, { &knob ("flt_key", "KEY") },
                                { &knob ("flt_drive", "DRIVE") } } },
-        { &panel ("Pitch"), { { &knob ("pit_coarse", "COARSE") }, { &knob ("pit_fine", "FINE") },
-                              { &knob ("pit_glide", "GLIDE") }, { &knob ("pit_bend", "BEND") } } },
     };
 
-    // ---- row 4: Amp Env, Filter Env, LFO
+    // ---- row 4: Amp Env, Filter Env, Pitch
     rows[2] = Row {
         { &panel ("Amp Env"), { { &knob ("amp_attack", "ATTACK") }, { &knob ("amp_decay", "DECAY") },
                                 { &knob ("amp_sustain", "SUSTAIN") }, { &knob ("amp_release", "RELEASE") },
                                 { &knob ("amp_velo", "VELO") }, { &knob ("amp_pluck", "PLUCK") } } },
         { &panel ("Filter Env"), { { &knob ("fen_attack", "ATTACK") }, { &knob ("fen_decay", "DECAY") },
                                    { &knob ("fen_sustain", "SUSTAIN") }, { &knob ("fen_release", "RELEASE") } } },
-        { &panel ("LFO"), { { &choice ("lfo_shape", "SHAPE"), &choice ("lfo_sync", "SYNC"), 1.9f, true },
-                            { &knob ("lfo_rate", "RATE") },
-                            { &knob ("lfo_cutoff", "> CUTOFF") }, { &knob ("lfo_pos", "> POS") },
-                            { &knob ("lfo_pitch", "> PITCH") }, { &knob ("lfo_stretch", "> STRETCH") },
-                            { &knob ("lfo_fft", "> FFT") } } },
+        { &panel ("Pitch"), { { &knob ("pit_coarse", "COARSE") }, { &knob ("pit_fine", "FINE") },
+                              { &knob ("pit_glide", "GLIDE") }, { &knob ("pit_bend", "BEND") } } },
     };
 
-    // ---- row 5: ST, CR, CHR, DLY, RVB, OUT
-    rows[3] = Row {
+    // ---- row 5: LFO 1, LFO 2 (same destinations; the two add up)
+    {
+        auto lfoPanel = [this] (const char* title, const juce::String& prefix) -> PanelRow
+        {
+            const juce::StringArray ids { prefix + "shape", prefix + "sync", prefix + "rate", prefix + "cutoff",
+                                    prefix + "pos", prefix + "pitch", prefix + "stretch", prefix + "fft" };
+            return { &panel (title), { { &choice (ids[0].toRawUTF8(), "SHAPE"), &choice (ids[1].toRawUTF8(), "SYNC"), 1.9f, true },
+                                       { &knob (ids[2].toRawUTF8(), "RATE") },
+                                       { &knob (ids[3].toRawUTF8(), "> CUTOFF") }, { &knob (ids[4].toRawUTF8(), "> POS") },
+                                       { &knob (ids[5].toRawUTF8(), "> PITCH") }, { &knob (ids[6].toRawUTF8(), "> STRETCH") },
+                                       { &knob (ids[7].toRawUTF8(), "> FFT") } } };
+        };
+        rows[3] = Row { lfoPanel ("LFO 1", "lfo_"), lfoPanel ("LFO 2", "lfo2_") };
+    }
+
+    // ---- row 6: ST, CR, CHR, DLY, RVB, OUT
+    rows[4] = Row {
         { &panel ("ST", true), { { &choice ("st_size", "SIZE"), nullptr, 1.9f, true }, { &knob ("st_chance", "CHANCE") },
                                  { &knob ("st_reverse", "REVERSE") } } },
         { &panel ("CR"), { { &knob ("cr_bits", "BITS") }, { &knob ("cr_down", "DOWN") }, { &knob ("cr_mix", "MIX") } } },
@@ -184,7 +218,7 @@ void GranaEditor::buildRows()
             component->toBack();
 
     layoutTop();
-    for (int r = 0; r < 4; ++r)
+    for (int r = 0; r < numRows; ++r)
         layoutRow (rows[r], rowY[r], rowH);
 }
 
@@ -198,9 +232,20 @@ void GranaEditor::layoutTop()
     freezeButton->setBounds (316, 25, 104, 22);
     infoArea = { 440, 22, designWidth - 440 - margin - 4, 28 };
 
-    // row 1: the partials over the whole width
-    partialsPanel->setBounds (margin, row1Y, designWidth - 2 * margin, row1H);
+    // row 1: the partials, and the arpeggiator on the right
+    partialsPanel->setBounds (margin, row1Y, designWidth - 2 * margin - gap - arpWidth, row1H);
     partialEditor->setBounds (partialsPanel->getBounds().withTrimmedTop (Panel::headerHeight + 2).reduced (4, 3));
+
+    arpPanel->setBounds (designWidth - margin - arpWidth, row1Y, arpWidth, row1H);
+    auto inner = arpPanel->getBounds().withTrimmedTop (Panel::headerHeight + 2).reduced (7, 3);
+    auto top = inner.removeFromTop (ChoiceBox::preferredHeight);
+    arpMode->setBounds (top.removeFromLeft (top.getWidth() * 11 / 20).withTrimmedRight (8));
+    arpRate->setBounds (top.withTrimmedRight (3));
+    auto knobs = inner.removeFromBottom (ValueBox::preferredHeight);
+    arpScreen->setBounds (inner.reduced (0, 4).withTrimmedRight (3));
+    const int kw = knobs.getWidth() / 4;
+    for (int i = 0; i < 4; ++i)
+        arpKnobs[i]->setBounds (knobs.getX() + i * kw, knobs.getY(), kw, ValueBox::preferredHeight);
 }
 
 void GranaEditor::layoutRow (std::vector<PanelRow>& row, int y, int height)
@@ -277,6 +322,7 @@ void GranaEditor::showProgramMenu()
 
 void GranaEditor::timerCallback()
 {
+    arpScreen->refresh();
     if (proc.getTableVersion() != shownTableVersion)
     {
         shownTableVersion = proc.getTableVersion();

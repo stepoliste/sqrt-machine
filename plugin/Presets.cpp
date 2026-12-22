@@ -263,29 +263,31 @@ struct Preset
 // Choice parameters take the item index.
 // flt_type 0 Low 1 Low24 2 Band 3 High 4 Notch; lfo_shape 0 Sine 1 Tri 2 Saw 3 Square 4 Random;
 // lfo_sync 0 Free 1 4 bars 2 2 bars 3 1 bar 4 1/2 5 1/4 6 1/8 7 1/16; art_rate 0 Off 1 1/32 2 1/16 3 1/8 4 1/4 5 1/2 6 1 bar 7 2 bars;
+// art_mode 0 Hold 1 Bloom 2 Shuffle 3 Echo 4 Rewind 5 Whisper 6 Robot;
+// arp_mode 0 Off 1 Up 2 Down 3 Up/Down 4 Random 5 Strum 6 Strike 7 Rain 8 Sweep;
+// arp_rate 0 1/64 1 1/32 2 1/16T 3 1/16 4 1/8T 5 1/8 6 1/4T 7 1/4 8 1/2 9 1 bar 10 2 bars;
+// Every LFO amount is 0 in the presets: the LFOs wait to be dialled in.
 // st_size 0 1/64 .. 5 1/2; dly_time 0 1/32 1 1/16 2 3/32 3 1/8 4 3/16 5 1/4 6 3/8 7 1/2 8 3/4 9 1 bar; spec_suboct 0 = -1, 1 = -2.
 const Preset list[] {
     // ---- pads
     { "Deep Glass", sources::softSaw,
       { { "amp_attack", 1200 }, { "amp_release", 4000 }, { "flt_cutoff", 8000 }, { "col_detune", 5 },
-        { "col_spread", 0.8f }, { "col_shimmer", 0.2f }, { "lfo_stretch", 0.15f }, { "lfo_rate", 0.07f },
-        { "chr_mix", 0.3f }, { "rvb_size", 0.7f }, { "rvb_mix", 0.35f } } },
+        { "col_spread", 0.8f }, { "col_shimmer", 0.2f }, { "chr_mix", 0.3f }, { "rvb_size", 0.7f }, { "rvb_mix", 0.35f } } },
 
     { "Slow Tide", sources::fifths,
       { { "col_shimmer", 0.25f }, { "col_shmrate", 0.5f }, { "col_detune", 6 }, { "amp_attack", 3000 },
-        { "amp_release", 6000 }, { "lfo_cutoff", 1.2f }, { "lfo_rate", 0.05f }, { "flt_cutoff", 5000 },
+        { "amp_release", 6000 }, { "flt_cutoff", 5000 },
         { "dly_mix", 0.15f }, { "rvb_size", 0.85f }, { "rvb_mix", 0.45f }, { "out_volume", -3.5f } } },
 
     { "Dust Choir", sources::chordMaj7,
       { { "grn_level", 0.6f }, { "grn_size", 300 }, { "grn_density", 18 }, { "grn_spray", 0.4f },
         { "grn_jitter", 0.4f }, { "grn_position", 0.3f }, { "spec_level", 0.5f }, { "chr_mix", 0.5f },
-        { "lfo_pos", 0.3f }, { "lfo_rate", 0.1f },
         { "amp_attack", 900 }, { "amp_release", 3500 }, { "rvb_mix", 0.4f } } },
 
     { "Vowel Cloud", sources::vowelAh,
       { { "col_detune", 12 }, { "col_spread", 0.9f }, { "col_shimmer", 0.15f }, { "chr_mix", 0.45f },
         { "amp_attack", 1500 }, { "amp_release", 5000 }, { "flt_type", 2 }, { "flt_cutoff", 1200 },
-        { "flt_res", 0.35f }, { "lfo_cutoff", 1.5f }, { "lfo_rate", 0.08f }, { "rvb_size", 0.8f },
+        { "flt_res", 0.35f }, { "rvb_size", 0.8f },
         { "rvb_mix", 0.45f } } },
 
     { "Golden Hour", sources::golden,
@@ -304,7 +306,7 @@ const Preset list[] {
         { "rvb_size", 0.8f }, { "rvb_mix", 0.4f }, { "out_volume", -3.0f } } },
 
     { "Tape Choir", sources::vowelOo,
-      { { "lfo_pitch", 0.12f }, { "lfo_rate", 0.6f }, { "lfo_shape", 4 }, { "col_detune", 10 },
+      { { "col_detune", 10 },
         { "cr_bits", 10 }, { "cr_down", 2 }, { "cr_mix", 0.25f }, { "flt_cutoff", 3500 },
         { "amp_attack", 800 }, { "amp_release", 3000 }, { "chr_mix", 0.6f }, { "rvb_mix", 0.35f } } },
 
@@ -312,7 +314,7 @@ const Preset list[] {
     { "Sub Drone", sources::sub,
       { { "flt_type", 1 }, { "flt_cutoff", 900 }, { "flt_res", 0.3f }, { "flt_drive", 0.3f }, { "flt_env", 2 },
         { "out_volume", -8.0f }, { "spec_sub", 0.35f }, { "spec_suboct", 1 },
-        { "lfo_cutoff", 1 }, { "lfo_rate", 0.1f }, { "amp_attack", 2000 }, { "amp_release", 5000 },
+        { "amp_attack", 2000 }, { "amp_release", 5000 },
         { "rvb_mix", 0.25f } } },
 
     { "Organ Drone", sources::organ,
@@ -321,19 +323,17 @@ const Preset list[] {
         { "rvb_size", 0.75f }, { "rvb_mix", 0.35f }, { "out_volume", -4.0f } } },
 
     { "Stacked Fifths", sources::stackedFifths,
-      { { "spec_stretch", -0.1f }, { "lfo_stretch", 0.2f }, { "lfo_rate", 0.03f }, { "col_shimmer", 0.2f },
+      { { "spec_stretch", -0.1f }, { "col_shimmer", 0.2f },
         { "amp_attack", 3000 }, { "amp_release", 6000 }, { "flt_cutoff", 4000 }, { "rvb_size", 0.85f },
         { "rvb_mix", 0.45f }, { "out_volume", -3.0f } } },
 
     { "Prime Hum", sources::primes,
       { { "spec_sub", 0.4f }, { "spec_suboct", 1 }, { "col_beat", 1.5f }, { "flt_type", 1 },
-        { "flt_cutoff", 1500 }, { "flt_res", 0.4f }, { "lfo_cutoff", 1.5f }, { "lfo_sync", 2 },
-        { "amp_attack", 1000 }, { "amp_release", 4000 }, { "rvb_mix", 0.3f }, { "out_volume", -5.0f } } },
+        { "flt_cutoff", 1500 }, { "flt_res", 0.4f }, { "amp_attack", 1000 }, { "amp_release", 4000 }, { "rvb_mix", 0.3f }, { "out_volume", -5.0f } } },
 
     { "Swarm", sources::swarm,
       { { "col_beat", 2.0f }, { "col_spread", 1.0f }, { "spec_tilt", -2 }, { "amp_attack", 2500 },
-        { "amp_release", 4000 }, { "flt_cutoff", 3000 }, { "lfo_cutoff", 1 }, { "lfo_rate", 0.2f },
-        { "rvb_mix", 0.4f }, { "out_volume", -3.0f } } },
+        { "amp_release", 4000 }, { "flt_cutoff", 3000 }, { "rvb_mix", 0.4f }, { "out_volume", -3.0f } } },
 
     // ---- metal and bells
     { "Frozen Bell", sources::bell,
@@ -351,7 +351,7 @@ const Preset list[] {
 
     { "Gong Bath", sources::gong,
       { { "amp_attack", 400 }, { "amp_release", 9000 }, { "col_shimmer", 0.3f }, { "col_shmrate", 0.3f },
-        { "spec_sub", 0.25f }, { "lfo_stretch", 0.1f }, { "lfo_rate", 0.04f }, { "rvb_size", 1.0f },
+        { "spec_sub", 0.25f }, { "rvb_size", 1.0f },
         { "rvb_mix", 0.55f }, { "out_volume", -4.0f } } },
 
     { "Metal Glass", sources::metalBar,
@@ -371,13 +371,13 @@ const Preset list[] {
         { "amp_attack", 600 }, { "amp_release", 3000 } } },
 
     { "Pulse Grid", sources::pulse25,
-      { { "st_chance", 0.5f }, { "st_size", 1 }, { "lfo_shape", 3 }, { "lfo_sync", 6 }, { "lfo_cutoff", 2.5f },
-        { "flt_cutoff", 1200 }, { "flt_res", 0.5f }, { "amp_attack", 5 }, { "amp_release", 300 },
+      { { "arp_mode", 6 }, { "arp_rate", 5 }, { "arp_decay", 260 }, { "arp_bed", 0.08f },
+        { "st_chance", 0.5f }, { "st_size", 1 }, { "flt_cutoff", 1200 }, { "flt_res", 0.5f }, { "amp_attack", 5 }, { "amp_release", 300 },
         { "dly_time", 2 }, { "dly_mix", 0.25f }, { "rvb_mix", 0.15f }, { "out_volume", -3.0f } } },
 
     { "Lossy Dream", sources::chordMin9,
       { { "art_amount", 0.7f }, { "art_lossy", 0.6f }, { "art_smooth", 0.9f }, { "art_rate", 5 },
-        { "lfo_fft", 0.3f }, { "lfo_rate", 0.15f }, { "amp_attack", 1500 }, { "amp_release", 5000 },
+        { "amp_attack", 1500 }, { "amp_release", 5000 },
         { "chr_mix", 0.3f }, { "rvb_size", 0.8f }, { "rvb_mix", 0.45f } } },
 
     { "Grain Storm", sources::cluster,
@@ -385,6 +385,58 @@ const Preset list[] {
         { "grn_spray", 0.8f }, { "grn_jitter", 0.7f }, { "grn_reverse", 0.5f }, { "grn_octjump", 0.3f },
         { "grn_scan", -0.5f }, { "amp_attack", 300 }, { "amp_release", 2500 }, { "rvb_mix", 0.35f },
         { "out_volume", -3.0f } } },
+
+    // ---- arpeggios and spectral modes
+    { "Harmonic Stairs", sources::softSaw,
+      { { "arp_mode", 1 }, { "arp_rate", 3 }, { "arp_decay", 900 }, { "arp_bed", 0.06f }, { "col_detune", 4 },
+        { "col_spread", 0.8f }, { "amp_attack", 20 }, { "amp_release", 3000 }, { "dly_time", 4 },
+        { "dly_mix", 0.22f }, { "dly_feedback", 0.45f }, { "rvb_size", 0.8f }, { "rvb_mix", 0.4f } } },
+
+    { "Glass Rain", sources::glass,
+      { { "arp_mode", 7 }, { "arp_rate", 5 }, { "arp_decay", 2200 }, { "arp_width", 3 }, { "arp_human", 0.5f },
+        { "col_shimmer", 0.3f }, { "col_spread", 1.0f }, { "amp_attack", 400 }, { "amp_release", 6000 },
+        { "rvb_size", 0.9f }, { "rvb_mix", 0.5f }, { "out_volume", -2.5f } } },
+
+    { "Strum Fields", sources::chordMaj7,
+      { { "arp_mode", 5 }, { "arp_rate", 9 }, { "arp_decay", 2800 }, { "arp_width", 6 }, { "arp_bed", 0.12f },
+        { "arp_human", 0.3f }, { "col_detune", 6 }, { "chr_mix", 0.35f }, { "amp_attack", 30 },
+        { "amp_release", 5000 }, { "rvb_size", 0.85f }, { "rvb_mix", 0.45f } } },
+
+    { "Spotlight Drone", sources::organ,
+      { { "arp_mode", 8 }, { "arp_rate", 5 }, { "arp_width", 3 }, { "arp_bed", 0.15f }, { "spec_sub", 0.3f },
+        { "col_beat", 0.6f }, { "amp_attack", 1500 }, { "amp_release", 5000 }, { "chr_mix", 0.3f },
+        { "rvb_size", 0.8f }, { "rvb_mix", 0.4f }, { "out_volume", -3.0f } } },
+
+    { "Bloom Choir", sources::vowelAh,
+      { { "art_mode", 1 }, { "art_amount", 0.65f }, { "art_rate", 4 }, { "art_smooth", 0.3f }, { "col_detune", 9 },
+        { "chr_mix", 0.4f }, { "amp_attack", 700 }, { "amp_release", 3500 }, { "flt_cutoff", 5000 },
+        { "rvb_size", 0.8f }, { "rvb_mix", 0.35f }, { "out_volume", -2.5f } } },
+
+    { "Echo Prism", sources::metalBar,
+      { { "art_mode", 3 }, { "art_amount", 0.6f }, { "art_rate", 5 }, { "art_smooth", 0.2f }, { "arp_mode", 4 },
+        { "arp_rate", 5 }, { "arp_decay", 1200 }, { "arp_width", 2 }, { "arp_human", 0.4f }, { "amp_attack", 10 },
+        { "amp_release", 4000 }, { "rvb_size", 0.85f }, { "rvb_mix", 0.4f } } },
+
+    { "Rewind Tide", sources::fifths,
+      { { "art_mode", 4 }, { "art_amount", 0.7f }, { "art_rate", 6 }, { "art_smooth", 0.4f }, { "col_shimmer", 0.25f },
+        { "col_detune", 6 }, { "amp_attack", 1200 }, { "amp_release", 5000 }, { "flt_cutoff", 6000 },
+        { "rvb_size", 0.85f }, { "rvb_mix", 0.45f }, { "out_volume", -2.5f } } },
+
+    { "Whisper Field", sources::air,
+      { { "art_mode", 5 }, { "art_amount", 0.55f }, { "art_smooth", 0.6f }, { "col_shimmer", 0.4f },
+        { "col_spread", 1.0f }, { "amp_attack", 2000 }, { "amp_release", 6000 }, { "flt_type", 3 },
+        { "flt_cutoff", 200 }, { "rvb_size", 0.9f }, { "rvb_mix", 0.5f }, { "out_volume", -3.0f } } },
+
+    { "Shuffle Circuit", sources::saw,
+      { { "art_mode", 2 }, { "art_amount", 0.85f }, { "art_rate", 2 }, { "art_smooth", 0.0f }, { "arp_mode", 3 },
+        { "arp_rate", 3 }, { "arp_decay", 400 }, { "arp_width", 2 }, { "arp_bed", 0.25f }, { "st_chance", 0.25f },
+        { "amp_attack", 5 }, { "amp_release", 800 }, { "dly_time", 2 }, { "dly_mix", 0.2f }, { "rvb_mix", 0.25f },
+        { "out_volume", -3.0f } } },
+
+    { "Robot Hymn", sources::chordMin9,
+      { { "art_mode", 6 }, { "art_amount", 0.45f }, { "art_smooth", 0.5f }, { "col_detune", 5 }, { "chr_mix", 0.3f },
+        { "amp_attack", 400 }, { "amp_release", 3000 }, { "flt_cutoff", 4000 }, { "rvb_size", 0.75f },
+        { "rvb_mix", 0.4f }, { "out_volume", -3.0f } } },
 
     { "Init", sources::softSaw, {} },
 };

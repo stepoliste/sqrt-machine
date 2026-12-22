@@ -11,6 +11,9 @@
 #define ENGINE_SAMPLE_SLOTS 3
 #define ENGINE_SUB_GAIN 0.3f          /* sine amplitude per channel at SUB 1: about the level of the partials */
 #define ENGINE_SHIMMER_MAX_HZ 25.0f
+#define ARP_ATTACK_S 0.004f           /* a struck partial rises in 4 ms: soft enough to never click */
+#define ARP_KEEP 0.33f                /* a struck partial keeps a third of its drawn level difference, in dB */
+#define ARP_MIX_S 0.02f               /* switching the arpeggio on or off crossfades in about 20 ms */
 #define P SPECTRUM_PARTIALS
 #define P4 (SPECTRUM_PARTIALS / 4)
 
@@ -50,6 +53,21 @@ struct block_coefs {
     struct adsr_coefs amp, filter;
 };
 
+/* the two LFOs summed per destination, once per control block */
+struct modulation {
+    float cutoff_oct, position, pitch_semi, stretch, artifacts;
+};
+
+/* what the arpeggiator needs from the engine for one control block */
+struct arp_block {
+    const struct engine_arp_params *p;
+    int tick;            /* a step starts in this block */
+    double beats;        /* transport position */
+    float step_s;        /* one step in seconds */
+    float block_s;
+    float step_frac;     /* steps per control block */
+};
+
 /* UI writes under a spin lock; the audio thread only ever try-locks. */
 struct spectrum_mailbox {
     std::atomic<int> lock;
@@ -82,6 +100,18 @@ struct voice {
     float shimmer_speed[P];
     float sub_c, sub_s, sub_amp;   /* SUB oscillator: phasor and current amplitude */
 
+    /* harmonic arpeggiator */
+    float arp_level[P];       /* strike envelope 0..1 */
+    float arp_accent[P];      /* level of the current strike (HUMAN) */
+    float arp_wait[P];        /* seconds until a scheduled strike, < 0 = none */
+    float arp_wait_accent[P];
+    uint8_t arp_rising[P];
+    int arp_pos;              /* steps taken since the note started */
+    int arp_fire;             /* strike on the next block (note on) */
+    double arp_start_beats;
+    float arp_sweep;          /* SWEEP position in steps */
+    float arp_mix;            /* 0 = plain partials, 1 = arpeggio */
+
     struct adsr amp_env, filter_env;
     struct svf filter_l, filter_r, filter_l2, filter_r2;
     struct granular_voice granular;
@@ -110,7 +140,13 @@ struct engine {
     struct spectrum_params table_last_sp;
 
     struct voice voices[ENGINE_VOICES];
-    struct lfo lfo;
+    struct lfo lfo[ENGINE_LFOS];
+
+    /* arpeggiator: the audible partials from low to high, and how much a strike may lift each one */
+    int arp_order[P];
+    int arp_count;
+    float arp_boost[P];
+    int64_t arp_step_index;
     struct artifacts artifacts;
     struct fx fx;
     float *live_pool;
@@ -121,6 +157,7 @@ struct engine {
     std::atomic<int> sample_in_use;
 
     std::atomic<float> partial_view[P];
+    std::atomic<float> arp_view[P];
 };
 
 void engine_params_default(struct engine_params *p)
@@ -161,8 +198,15 @@ void engine_params_default(struct engine_params *p)
     p->filter_sustain = 0.4f;
     p->filter_release_ms = 1500.0f;
 
-    p->lfo_shape = LFO_SINE;
-    p->lfo_rate_hz = 0.3f;
+    for (int i = 0; i < ENGINE_LFOS; i++) {
+        p->lfo[i].shape = LFO_SINE;
+        p->lfo[i].rate_hz = 0.3f;
+    }
+
+    p->arp.mode = ENGINE_ARP_OFF;
+    p->arp.step_beats = 0.25f;
+    p->arp.decay_ms = 600.0f;
+    p->arp.width = 1.0f;
 
     p->artifacts.order = 10;
     p->artifacts.hold_beats = 0.25f;
@@ -228,7 +272,9 @@ struct engine *engine_create(float sample_rate)
         e->voices[v].granular.live = e->live_pool + (size_t)v * GRANULAR_LIVE_SIZE;
         e->voices[v].rng = 0x2545f491u + 7919u * (uint32_t)v;
     }
-    e->lfo.rng = 0x6d2b79f5u;
+    e->lfo[0].rng = 0x6d2b79f5u;
+    e->lfo[1].rng = 0x1b873593u;
+    e->arp_step_index = INT64_MIN;
     return e;
 
 fail:
@@ -301,6 +347,10 @@ void engine_note_on(struct engine *e, int note, float velocity)
     v->gate = 1;
     v->active = 1;
     v->age = ++e->note_counter;
+    v->arp_pos = 0;
+    v->arp_fire = 1;
+    v->arp_sweep = 0.0f;
+    v->arp_start_beats = e->host_playing ? e->host_ppq : e->free_beats;
     v->freq = e->params.glide_ms > 0.0f && e->last_freq > 0.0f ? e->last_freq : freq;
     e->last_freq = freq;
 
@@ -325,6 +375,13 @@ void engine_note_on(struct engine *e, int note, float velocity)
         v->sub_c = 1.0f;   /* starts at a zero crossing */
         v->sub_s = 0.0f;
         v->sub_amp = 0.0f;
+        v->arp_mix = e->params.arp.mode != ENGINE_ARP_OFF ? 1.0f : 0.0f;
+        for (int k = 0; k < P; k++) {
+            v->arp_level[k] = 0.0f;
+            v->arp_accent[k] = 0.0f;
+            v->arp_wait[k] = -1.0f;
+            v->arp_rising[k] = 0;
+        }
         v->amp_env = adsr{};
         v->filter_env = adsr{};
         v->filter_l = svf{};
@@ -402,6 +459,12 @@ void engine_read_partials(struct engine *e, float *gain_out)
 {
     for (int k = 0; k < P; k++)
         gain_out[k] = e->partial_view[k].load(std::memory_order_relaxed);
+}
+
+void engine_read_arp(struct engine *e, float *level_out)
+{
+    for (int k = 0; k < P; k++)
+        level_out[k] = e->arp_view[k].load(std::memory_order_relaxed);
 }
 
 static void engine_poll_messages(struct engine *e)
@@ -582,17 +645,278 @@ static void voice_render_partials(struct engine *e, struct voice *v, const float
     }
 }
 
+
+/* ---- harmonic arpeggiator --------------------------------------------------------------------- */
+
+/*
+ * The audible partials sorted from low to high, and how loud a strike makes each one. A struck partial
+ * keeps a third of its drawn level difference in dB (so the drawing still shapes the arpeggio, but quiet
+ * partials are heard) and the strikes are scaled so the loudest moment of a step is about as loud as the full sound:
+ * one partial alone at the level of the whole spectrum, WIDTH partials sharing it, and STRUM / STRIKE /
+ * SWEEP with all the partials they light at once summing to it.
+ */
+static void engine_arp_prepare(struct engine *e, const struct engine_arp_params *ap, float step_s)
+{
+    float energy = 0.0f, gmax = 0.0f, flat_energy = 0.0f, scale, lift;
+    float ring_s = ARP_ATTACK_S / 3.0f + fmaxf(ap->decay_ms, 1.0f) * 0.001f / 13.8f;   /* mean square of a strike */
+    float width = clampf(ap->width, 1.0f, 8.0f);
+    int n = 0;
+
+    /* off: voices that still fade out keep the order and lifts they were struck with */
+    if (ap->mode <= ENGINE_ARP_OFF || ap->mode >= ENGINE_ARP_COUNT)
+        return;
+
+    for (int k = 0; k < P; k++) {
+        float g = e->table_gain[k];
+
+        if (g <= 0.0f)
+            continue;
+        energy += g * g;
+        gmax = fmaxf(gmax, g);
+        /* insertion by pitch */
+        int j = n++;
+        while (j > 0 && e->table_lr[e->arp_order[j - 1]] > e->table_lr[k]) {
+            e->arp_order[j] = e->arp_order[j - 1];
+            j--;
+        }
+        e->arp_order[j] = k;
+    }
+    e->arp_count = n;
+    if (n == 0)
+        return;
+
+    for (int k = 0; k < P; k++)
+        if (e->table_gain[k] > 0.0f)
+            flat_energy += powf(e->table_gain[k] / gmax, 2.0f * ARP_KEEP);
+
+    /*
+     * Short strikes of a few partials on a slow grid leave gaps: lift them a little (up to +6 dB), so their
+     * peaks meet the peaks of the full sound. Long rings overlap: no lift.
+     */
+    lift = 1.0f / sqrtf(fmaxf(ring_s / step_s, 1e-4f));
+    switch (ap->mode) {
+    case ENGINE_ARP_STRUM:
+    case ENGINE_ARP_STRIKE:
+        scale = sqrtf(energy / flat_energy);
+        break;
+    case ENGINE_ARP_SWEEP:
+        scale = sqrtf(energy);   /* evened out as the spotlight moves, see voice_arp */
+        break;
+    default:
+        scale = sqrtf(energy / width) * clampf(lift, 1.0f, 2.0f);
+        break;
+    }
+    for (int k = 0; k < P; k++) {
+        float g = e->table_gain[k];
+
+        e->arp_boost[k] = g > 0.0f ? scale * powf(g / gmax, ARP_KEEP) / g : 0.0f;
+    }
+}
+
+/*
+ * Schedule a strike of partial k after delay seconds (HUMAN adds a little lateness and a random accent).
+ * The strike keeps the lift it was struck with, so changing the mode never jolts a partial that still rings.
+ */
+static void arp_strike(struct engine *e, struct voice *v, const struct arp_block *ab, int k, float delay,
+                       int humanise_time)
+{
+    float human = clampf(ab->p->human, 0.0f, 1.0f);
+    float accent = (1.0f - 0.6f * human * rng_unit(&v->rng)) * e->arp_boost[k];
+
+    if (humanise_time)
+        delay += human * rng_unit(&v->rng) * fminf(0.25f * ab->step_s, 0.04f);
+    if (delay <= 0.0f) {
+        v->arp_rising[k] = 1;
+        v->arp_accent[k] = accent;
+        v->arp_wait[k] = -1.0f;
+    } else {
+        v->arp_wait[k] = delay;
+        v->arp_wait_accent[k] = accent;
+    }
+}
+
+/* one step of the pattern */
+static void arp_step(struct engine *e, struct voice *v, const struct arp_block *ab)
+{
+    const int *order = e->arp_order;
+    int n = e->arp_count;
+    int width = (int)lroundf(clampf(ab->p->width, 1.0f, 8.0f));
+    int pos = v->arp_pos++;
+
+    switch (ab->p->mode) {
+    case ENGINE_ARP_UP:
+        for (int w = 0; w < width && w < n; w++)
+            arp_strike(e, v, ab, order[(pos + w) % n], 0.0f, 1);
+        break;
+    case ENGINE_ARP_DOWN:
+        for (int w = 0; w < width && w < n; w++)
+            arp_strike(e, v, ab, order[n - 1 - (pos + w) % n], 0.0f, 1);
+        break;
+    case ENGINE_ARP_UPDOWN: {
+        int period = n > 1 ? 2 * (n - 1) : 1;
+        int q = pos % period;
+        int rank = q < n ? q : period - q;
+        int dir = q < n - 1 ? 1 : -1;
+
+        for (int w = 0; w < width && w < n; w++) {
+            int r = rank + dir * w;
+
+            if (r < 0 || r >= n)
+                break;
+            arp_strike(e, v, ab, order[r], 0.0f, 1);
+        }
+        break;
+    }
+    case ENGINE_ARP_RANDOM:
+        for (int w = 0; w < width && w < n; w++)
+            arp_strike(e, v, ab, order[rng_next(&v->rng) % (uint32_t)n], 0.0f, 1);
+        break;
+    case ENGINE_ARP_STRUM: {
+        /* WIDTH 1 = a quick strum (1/8 of the step), 8 = spread over the whole step; down, then up */
+        float span = ab->step_s * (float)width / 8.0f;
+        int up = (pos & 1) == 0;
+
+        for (int i = 0; i < n; i++)
+            arp_strike(e, v, ab, order[up ? i : n - 1 - i], span * (float)i / (float)n, 1);
+        break;
+    }
+    case ENGINE_ARP_STRIKE:
+        for (int i = 0; i < n; i++)
+            arp_strike(e, v, ab, order[i], 0.0f, 1);
+        break;
+    case ENGINE_ARP_RAIN: {
+        float chance = fminf(1.0f, (float)width / (float)n);
+
+        for (int i = 0; i < n; i++) {
+            if (rng_unit(&v->rng) < chance)
+                arp_strike(e, v, ab, order[i], rng_unit(&v->rng) * ab->step_s, 0);
+        }
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+/* the arpeggiator's gain on every partial of this voice, for one control block; 0 = leave the gains alone */
+static int voice_arp(struct engine *e, struct voice *v, const struct arp_block *ab, float *factor)
+{
+    const struct engine_arp_params *ap = ab->p;
+    int on = ap->mode > ENGINE_ARP_OFF && ap->mode < ENGINE_ARP_COUNT;
+    float mix_step = ab->block_s / ARP_MIX_S;
+    float bed = clampf(ap->bed, 0.0f, 1.0f);
+    float rise = ab->block_s / ARP_ATTACK_S;
+    float decay_s = fmaxf(ap->decay_ms, 1.0f) * 0.001f;
+    int n = e->arp_count;
+
+    if (on && v->arp_mix <= 0.0f) {
+        /* switched on while the note plays: strike now, no gap until the next step */
+        v->arp_fire = 1;
+        v->arp_start_beats = ab->beats;
+    }
+    v->arp_mix = on ? fminf(1.0f, v->arp_mix + mix_step) : fmaxf(0.0f, v->arp_mix - mix_step);
+    if (v->arp_mix <= 0.0f || n == 0) {
+        if (v->arp_mix <= 0.0f) {
+            /* fully off: forget the strikes, the next switch-on starts clean */
+            for (int k = 0; k < P; k++) {
+                v->arp_level[k] = 0.0f;
+                v->arp_wait[k] = -1.0f;
+                v->arp_rising[k] = 0;
+            }
+        }
+        v->arp_fire = 0;
+        return 0;
+    }
+
+    if (on) {
+        int fire = v->arp_fire;
+
+        /* a grid step right after the note started would double its first strike */
+        if (ab->tick && !fire && ab->beats - v->arp_start_beats >= 0.25 * ap->step_beats)
+            fire = 1;
+        v->arp_fire = 0;
+        if (fire)
+            arp_step(e, v, ab);
+    }
+
+    if (ap->mode == ENGINE_ARP_SWEEP) {
+        /* a gaussian spotlight, one partial per step, back and forth */
+        float sigma = 0.5f * clampf(ap->width, 1.0f, 8.0f);
+        float span = (float)(n > 1 ? n - 1 : 1);
+        float q, centre;
+
+        v->arp_sweep = fmodf(v->arp_sweep + ab->step_frac, 2.0f * span);
+        q = v->arp_sweep;
+        centre = q <= span ? q : 2.0f * span - q;
+        float lit = 0.0f, even;
+
+        for (int i = 0; i < n; i++) {
+            float d = ((float)i - centre) / sigma;
+            int k = e->arp_order[i];
+            float a = e->table_gain[k] * e->arp_boost[k];
+
+            v->arp_level[k] = expf(-0.5f * d * d);
+            v->arp_rising[k] = 0;
+            v->arp_wait[k] = -1.0f;
+            lit += a * a * v->arp_level[k] * v->arp_level[k];
+        }
+        /* keep the loudness of the full sound wherever the spotlight is, minus a third of the difference */
+        {
+            float energy = 0.0f;
+
+            for (int i = 0; i < n; i++)
+                energy += e->table_gain[e->arp_order[i]] * e->table_gain[e->arp_order[i]];
+            even = clampf(powf(energy / fmaxf(lit, 1e-12f), 0.33f), 0.25f, 4.0f);
+        }
+        for (int i = 0; i < n; i++)
+            v->arp_accent[e->arp_order[i]] = even * e->arp_boost[e->arp_order[i]];
+    } else {
+        for (int k = 0; k < P; k++) {
+            float t60 = decay_s;
+
+            if (v->arp_wait[k] >= 0.0f) {
+                v->arp_wait[k] -= ab->block_s;
+                if (v->arp_wait[k] < 0.0f) {
+                    v->arp_rising[k] = 1;
+                    v->arp_accent[k] = v->arp_wait_accent[k];
+                }
+            }
+            if (v->arp_rising[k]) {
+                v->arp_level[k] += rise;
+                if (v->arp_level[k] >= 1.0f) {
+                    v->arp_level[k] = 1.0f;
+                    v->arp_rising[k] = 0;
+                }
+                continue;
+            }
+            /* STRIKE: upper partials ring shorter, like a struck bar */
+            if (ap->mode == ENGINE_ARP_STRIKE)
+                t60 /= sqrtf(fmaxf(1.0f, exp2f(e->table_lr[k])));
+            v->arp_level[k] *= expf(-6.9078f * ab->block_s / t60);
+            if (v->arp_level[k] < 1e-5f)
+                v->arp_level[k] = 0.0f;
+        }
+    }
+
+    for (int k = 0; k < P; k++) {
+        float f = bed + (1.0f - bed) * v->arp_accent[k] * v->arp_level[k];
+
+        factor[k] = 1.0f + v->arp_mix * (f - 1.0f);
+    }
+    return 1;
+}
+
 /*
  * SUB: a sine one or two octaves under the note. It sits exactly where a partial of ratio 1/2 or
  * 1/4 would sit, so it bends with STRETCH (and the LFO on it) and moves with SHIFT, and it follows
  * pitch, glide and bend through f0. Nothing below 12 Hz: no DC, no woofer pumping.
  * Returns 0 when silent (out untouched).
  */
-static int voice_render_sub(struct engine *e, struct voice *v, float f0, float lfo, float *out, int n)
+static int voice_render_sub(struct engine *e, struct voice *v, float f0, const struct modulation *mod, float *out, int n)
 {
     const struct engine_params *p = &e->params;
     float sr = e->sample_rate;
-    float stretch = clampf(p->spectrum.stretch + lfo * p->lfo_to_stretch, -1.0f, 1.0f);
+    float stretch = clampf(p->spectrum.stretch + mod->stretch, -1.0f, 1.0f);
     float octaves = p->sub_octave >= 2 ? 2.0f : 1.0f;
     float freq = f0 * exp2f(-octaves * (1.0f + 0.25f * stretch)) + p->spectrum.shift_hz;
     float af = fabsf(freq);
@@ -628,11 +952,12 @@ static int voice_render_sub(struct engine *e, struct voice *v, float f0, float l
 }
 
 static void voice_render(struct engine *e, struct voice *v, const struct granular_params *gp,
-                         const struct block_coefs *bc, float lfo, float *view, float *out_l, float *out_r, int n)
+                         const struct block_coefs *bc, const struct modulation *mod, const struct arp_block *ab,
+                         float *view, float *arp_view, float *out_l, float *out_r, int n)
 {
     const struct engine_params *p = &e->params;
     float sr = e->sample_rate;
-    float ratio[P], gain[P];
+    float ratio[P], gain[P], arp[P];
     float add_l[ENGINE_CONTROL_BLOCK] = {0}, add_r[ENGINE_CONTROL_BLOCK] = {0};
     float grain_l[ENGINE_CONTROL_BLOCK] = {0}, grain_r[ENGINE_CONTROL_BLOCK] = {0};
     float sub[ENGINE_CONTROL_BLOCK] = {0};
@@ -646,8 +971,16 @@ static void voice_render(struct engine *e, struct voice *v, const struct granula
     struct svf_coefs svf_coefs;
 
     voice_table(e, v, ratio, gain);
+    if (voice_arp(e, v, ab, arp)) {
+        for (int k = 0; k < P; k++)
+            gain[k] *= arp[k];
+    }
     if (view)
         memcpy(view, gain, sizeof gain);
+    if (arp_view) {
+        for (int k = 0; k < P; k++)
+            arp_view[k] = e->table_gain[k] > 0.0f ? v->arp_mix * v->arp_level[k] : 0.0f;
+    }
 
     if (p->glide_ms > 0.0f) {
         float coef = expf(-(float)n / (p->glide_ms * 0.001f * sr));
@@ -656,11 +989,11 @@ static void voice_render(struct engine *e, struct voice *v, const struct granula
         v->freq = note_freq;
     }
     offset_semi = p->coarse_semi + p->fine_cents / 100.0f + e->bend * p->bend_range_semi
-                + lfo * p->lfo_to_pitch_semi;
+                + mod->pitch_semi;
     f0 = v->freq * exp2f(offset_semi / 12.0f);
 
     voice_render_partials(e, v, ratio, gain, f0, add_l, add_r, n);
-    voice_render_sub(e, v, f0, lfo, sub, n);   /* kept out of the grain capture below */
+    voice_render_sub(e, v, f0, mod, sub, n);   /* kept out of the grain capture below */
 
     /* the live grain buffer only records while the granular layer is audible */
     if (gp->level > 0.0f) {
@@ -675,7 +1008,7 @@ static void voice_render(struct engine *e, struct voice *v, const struct granula
     /* filter coefficients once per control block */
     for (int i = 0; i < n; i++)
         fenv = adsr_next(&v->filter_env, &bc->filter);
-    cutoff = p->cutoff_hz * exp2f(fenv * p->filter_env_oct + lfo * p->lfo_to_cutoff_oct
+    cutoff = p->cutoff_hz * exp2f(fenv * p->filter_env_oct + mod->cutoff_oct
                                   + p->key_track * ((float)v->note - 60.0f) / 12.0f);
     switch (p->filter_type) {
     case ENGINE_FILTER_BAND:  svf_mode = SVF_BAND; break;
@@ -718,28 +1051,54 @@ static void engine_render_block(struct engine *e, float *left, float *right, int
     struct artifacts_params ap = p->artifacts;
     struct voice *newest = NULL;
     struct block_coefs bc;
-    float view[P];
-    float rate, lfo, volume_target;
+    struct modulation mod = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    struct arp_block ab;
+    float view[P], arp_view[P];
+    float volume_target;
     double block_beats = (double)n * e->bpm / 60.0 / (double)e->sample_rate;
     double transport_beats = e->host_playing ? e->host_ppq : e->free_beats;
 
-    rate = p->lfo_sync_beats > 0.0f ? (float)(e->bpm / 60.0) / p->lfo_sync_beats : p->lfo_rate_hz;
-    lfo = lfo_advance(&e->lfo, p->lfo_shape, rate * (float)n / e->sample_rate);
+    for (int i = 0; i < ENGINE_LFOS; i++) {
+        const struct engine_lfo_params *lp = &p->lfo[i];
+        float rate = lp->sync_beats > 0.0f ? (float)(e->bpm / 60.0) / lp->sync_beats : lp->rate_hz;
+        float value = lfo_advance(&e->lfo[i], lp->shape, rate * (float)n / e->sample_rate);
+
+        mod.cutoff_oct += value * lp->to_cutoff_oct;
+        mod.position += value * lp->to_position;
+        mod.pitch_semi += value * lp->to_pitch_semi;
+        mod.stretch += value * lp->to_stretch;
+        mod.artifacts += value * lp->to_artifacts;
+    }
 
     /* the table: rendered once here for all voices, and only when it or the shaping changed */
-    sp.stretch = clampf(sp.stretch + lfo * p->lfo_to_stretch, -1.0f, 1.0f);
+    sp.stretch = clampf(sp.stretch + mod.stretch, -1.0f, 1.0f);
     if (e->table_dirty || memcmp(&sp, &e->table_last_sp, sizeof sp) != 0) {
         spectrum_render(&e->table, &sp, e->table_lr, e->table_gain);
         e->table_dirty = 0;
         e->table_last_sp = sp;
     }
 
+    /* arpeggiator: the step grid follows the song position (or a free clock when the host is stopped) */
+    ab.p = &p->arp;
+    ab.beats = transport_beats;
+    ab.block_s = (float)n / e->sample_rate;
+    {
+        double step_beats = fmax((double)p->arp.step_beats, 1.0 / 64.0);
+        int64_t index = (int64_t)floor(transport_beats / step_beats);
+
+        ab.tick = index != e->arp_step_index;
+        e->arp_step_index = index;
+        ab.step_s = (float)(step_beats * 60.0 / e->bpm);
+        ab.step_frac = (float)(block_beats / step_beats);
+    }
+    engine_arp_prepare(e, &p->arp, ab.step_s);
+
     /* envelope coefficients: once per block for every voice */
     bc.amp = adsr_make_coefs(p->amp_attack_ms, p->amp_decay_ms, p->amp_sustain, p->amp_release_ms, e->sample_rate);
     bc.filter = adsr_make_coefs(p->filter_attack_ms, p->filter_decay_ms, p->filter_sustain,
                                 p->filter_release_ms, e->sample_rate);
 
-    gp.position = clampf(gp.position + lfo * p->lfo_to_position, 0.0f, 1.0f);
+    gp.position = clampf(gp.position + mod.position, 0.0f, 1.0f);
 
     for (int i = 0; i < ENGINE_VOICES; i++) {
         struct voice *v = &e->voices[i];
@@ -754,17 +1113,20 @@ static void engine_render_block(struct engine *e, float *left, float *right, int
         struct voice *v = &e->voices[i];
 
         if (v->active)
-            voice_render(e, v, &gp, &bc, lfo, v == newest ? view : NULL, left, right, n);
+            voice_render(e, v, &gp, &bc, &mod, &ab, v == newest ? view : NULL, v == newest ? arp_view : NULL,
+                         left, right, n);
     }
     if (newest) {
-        for (int k = 0; k < P; k++)
+        for (int k = 0; k < P; k++) {
             e->partial_view[k].store(view[k], std::memory_order_relaxed);
+            e->arp_view[k].store(arp_view[k], std::memory_order_relaxed);
+        }
     }
     e->free_beats += block_beats;
     if (e->host_playing)
         e->host_ppq += block_beats;
 
-    ap.amount = clampf(ap.amount + lfo * p->lfo_to_artifacts, 0.0f, 1.0f);
+    ap.amount = clampf(ap.amount + mod.artifacts, 0.0f, 1.0f);
     artifacts_process(&e->artifacts, &ap, e->bpm, left, right, n);
 
     fx_process(&e->fx, &p->fx, e->bpm, transport_beats, left, right, n);

@@ -3,6 +3,7 @@
 
 #include "BinaryData.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -638,4 +639,80 @@ void PartialEditor::commit()
 {
     processor.setTable (table);
     repaint();
+}
+
+// ---- ArpScreen ----------------------------------------------------------------
+
+ArpScreen::ArpScreen (GranaProcessor& p, juce::RangedAudioParameter& modeParam) : processor (p), mode (modeParam)
+{
+    setOpaque (true);
+    reload();
+}
+
+void ArpScreen::reload()
+{
+    table = processor.getTable();
+    count = 0;
+    for (int k = 0; k < SPECTRUM_PARTIALS; ++k)
+        if (table.amp[k] > 0.0f)
+            order[count++] = k;
+    auto pitch = [this] (int k) { return std::log2 (juce::jmax (1e-3f, table.ratio[k])) + table.cents[k] / 1200.0f; };
+    std::stable_sort (order, order + count, [&pitch] (int a, int b) { return pitch (a) < pitch (b); });
+    repaint();
+}
+
+void ArpScreen::refresh()
+{
+    // the drawn partials change from the editor too: follow them
+    const auto now = processor.getTable();
+    if (std::memcmp (&now, &table, sizeof table) != 0)
+        reload();
+
+    const bool on = mode.getValue() > 0.0f;
+    float levels[SPECTRUM_PARTIALS];
+    processor.readArp (levels);
+
+    const int maxHeight = getHeight() - 7;
+    bool changed = on != shownOn;
+    for (int k = 0; k < SPECTRUM_PARTIALS; ++k)
+    {
+        const int h = on ? juce::roundToInt (juce::jlimit (0.0f, 1.0f, levels[k]) * (float) maxHeight) : 0;
+        changed = changed || h != shownHeight[k];
+        shownHeight[k] = h;
+    }
+    shownOn = on;
+    if (changed)
+        repaint();
+}
+
+void ArpScreen::paint (juce::Graphics& g)
+{
+    using namespace retro;
+    const auto r = getLocalBounds();
+    g.fillAll (paper);
+    g.setColour (ink);
+    g.drawRect (r, 1);
+
+    const int base = r.getBottom() - 3;
+    if (count == 0)
+        return;
+    if (! shownOn)
+    {
+        g.setFont (font (10.0f));
+        g.drawText ("ARP OFF", r, juce::Justification::centred, false);
+        return;
+    }
+
+    // one slot per audible partial, low to high; a dot on the baseline when silent
+    const float slot = (float) (r.getWidth() - 8) / (float) count;
+    const int barW = juce::jlimit (1, 6, (int) slot - 2);
+    for (int i = 0; i < count; ++i)
+    {
+        const int x = r.getX() + 4 + (int) ((float) i * slot + 0.5f * (slot - (float) barW));
+        const int h = shownHeight[order[i]];
+        if (h > 0)
+            g.fillRect (x, base - h + 1, barW, h);
+        else
+            g.fillRect (x + barW / 2, base, 1, 1);
+    }
 }
