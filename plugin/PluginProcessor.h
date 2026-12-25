@@ -42,14 +42,21 @@ public:
     juce::AudioProcessorValueTreeState state;
 
     spectrum_table getTable() const;
-    void setTable (const spectrum_table& table);   // stores and sends to the engine
+    void setTable (const spectrum_table& table);   // stores and sends to the engine; marks the source as edited
     void mutateTable();
     void loadSource (int sourceIndex);
+
+    // the SOURCE the drawn table started from (-1: unknown, e.g. an old project), and whether it was redrawn since
+    int getSourceIndex() const { return sourceIndex.load(); }
+    bool isSourceEdited() const { return sourceEdited.load(); }
 
     // bumps whenever the table changes from outside the editor (preset, state load)
     int getTableVersion() const { return tableVersion.load(); }
 
     int getLastNote() const { return lastNote.load(); }
+
+    // the editor's effects drawer, kept with the project
+    std::atomic<bool> effectsOpen { false };
 
     // strike levels of the arpeggiator on the newest voice, SPECTRUM_PARTIALS values
     void readArp (float* levels);
@@ -66,6 +73,8 @@ private:
     mutable juce::CriticalSection tableLock;
     spectrum_table table {};
     std::atomic<int> tableVersion { 0 };
+    std::atomic<int> sourceIndex { 0 };
+    std::atomic<bool> sourceEdited { false };
 
     std::atomic<int> lastNote { -1 };
     int currentProgram = 0;

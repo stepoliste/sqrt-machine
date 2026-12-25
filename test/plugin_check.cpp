@@ -145,8 +145,58 @@ int main (int argc, char** argv)
         failures += defaults ? 0 : 1;
     }
 
+    {
+        const int unknown = presets::unknownIds (g->state);
+        std::printf ("preset ids: %s\n", unknown == 0 ? "ok" : "UNKNOWN IDS");
+        failures += unknown;
+    }
+
+    // every SOURCE: something to hear (Clear excepted), finite, the name kept by the project
+    {
+        int bad = 0;
+        for (int i = 0; i < sources::names().size(); ++i)
+        {
+            spectrum_table t;
+            sources::build (i, t);
+            float sum = 0.0f;
+            bool finite = true;
+            for (int k = 0; k < SPECTRUM_PARTIALS; ++k)
+            {
+                finite = finite && std::isfinite (t.amp[k]) && std::isfinite (t.ratio[k]) && std::isfinite (t.cents[k])
+                         && t.ratio[k] > 0.0f;
+                sum += t.amp[k];
+            }
+            const bool clear = sources::names()[i] == "Clear";
+            if (! finite || (sum <= 0.0f) != clear)
+            {
+                std::printf ("source %s: BAD\n", sources::names()[i].toRawUTF8());
+                ++bad;
+            }
+        }
+        g->loadSource (sources::names().indexOf ("Singing Bowl"));
+        juce::MemoryBlock withSource;
+        proc->getStateInformation (withSource);
+        proc->setCurrentProgram (3);
+        proc->setStateInformation (withSource.getData(), (int) withSource.getSize());
+        const bool kept = g->getSourceIndex() == sources::names().indexOf ("Singing Bowl") && ! g->isSourceEdited();
+        std::printf ("sources: %d, %s, name kept by the project: %s\n", sources::names().size(),
+                     bad == 0 ? "all ok" : "SOME BAD", kept ? "ok" : "FAILED");
+        failures += bad + (kept ? 0 : 1);
+    }
+
     // editor snapshot
     proc->setCurrentProgram (argc > 3 ? std::atoi (argv[3]) : 0);
+    if (std::getenv ("PC_FX_OPEN") != nullptr)
+        g->effectsOpen = true;
+    if (const char* region = std::getenv ("PC_ARP_REGION"))   // "low,high" in octaves
+    {
+        auto parts = juce::StringArray::fromTokens (region, ",", "");
+        for (auto [id, i] : { std::pair { "arp_low", 0 }, std::pair { "arp_high", 1 } })
+        {
+            auto* prm = g->state.getParameter (id);
+            prm->setValueNotifyingHost (prm->convertTo0to1 (parts[i].getFloatValue()));
+        }
+    }
     render (*proc, 3.0, true);
     std::unique_ptr<juce::AudioProcessorEditor> editor (proc->createEditor());
     editor->setSize (editor->getWidth(), editor->getHeight());

@@ -303,22 +303,81 @@ ChoiceBox::ChoiceBox (juce::String l, juce::String ph, juce::StringArray list, s
 {
 }
 
+juce::Rectangle<int> ChoiceBox::boxArea() const
+{
+    const int y = label.isNotEmpty() ? 13 : 0;
+    return { 0, y, getWidth() - 3, getHeight() - y - 3 };
+}
+
+void ChoiceBox::setCurrent (int itemIndex, const juce::String& mark)
+{
+    if (itemIndex == current && mark == currentMark)
+        return;
+    current = itemIndex;
+    currentMark = mark;
+    repaint();
+}
+
 void ChoiceBox::paint (juce::Graphics& g)
 {
     using namespace retro;
-    int y = 0;
     if (label.isNotEmpty())
     {
         g.setColour (ink);
         g.setFont (font (10.0f));
         g.drawText (label, 0, 0, getWidth(), 12, juce::Justification::centredLeft, false);
-        y = 13;
     }
-    auto box = juce::Rectangle<int> (0, y, getWidth() - 3, getHeight() - y - 3);
+    auto box = boxArea();
     shadowBox (g, box);
     g.setFont (font (12.0f));
-    const juce::String text = param != nullptr ? items[index] : placeholder;
-    g.drawText (text, box.reduced (8, 0), juce::Justification::centredLeft, true);
+    juce::String text = param != nullptr ? items[index] : placeholder;
+    if (param == nullptr && juce::isPositiveAndBelow (current, items.size()))
+        text = items[current] + currentMark;
+
+    auto textArea = box.reduced (8, 0);
+    if (param == nullptr && arrowCount > 0)
+    {
+        // < name >  : two little step buttons inside the box
+        g.setColour (ink);
+        const auto left = box.withWidth (arrowWidth);
+        const auto right = box.withLeft (box.getRight() - arrowWidth);
+        g.fillRect (left.getRight() - 1, box.getY() + 1, 1, box.getHeight() - 2);
+        g.fillRect (right.getX(), box.getY() + 1, 1, box.getHeight() - 2);
+        g.drawText ("<", left, juce::Justification::centred, false);
+        g.drawText (">", right, juce::Justification::centred, false);
+        textArea = box.reduced (arrowWidth + 3, 0);
+        g.drawFittedText (text, textArea, juce::Justification::centred, 1, 0.8f);
+        return;
+    }
+    g.drawText (text, textArea, juce::Justification::centredLeft, true);
+}
+
+void ChoiceBox::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+{
+    if (param == nullptr && arrowCount > 0)
+    {
+        // a trackpad sends many small moves: one step per notch's worth
+        wheelTravel += wheel.deltaY;
+        if (std::abs (wheelTravel) >= 0.2f)
+        {
+            step (wheelTravel < 0.0f ? 1 : -1);   // wheel down = next
+            wheelTravel = 0.0f;
+        }
+    }
+    else
+        juce::Component::mouseWheelMove (e, wheel);
+}
+
+void ChoiceBox::step (int delta)
+{
+    if (arrowCount <= 0 || ! onPick)
+        return;
+    int next;
+    if (! juce::isPositiveAndBelow (current, arrowCount))
+        next = delta > 0 ? 0 : arrowCount - 1;
+    else
+        next = (current + delta + arrowCount) % arrowCount;
+    onPick (next);
 }
 
 juce::PopupMenu ChoiceBox::buildMenu() const
@@ -337,13 +396,21 @@ juce::PopupMenu ChoiceBox::buildMenu() const
             else if (i > 0)
                 menu.addSeparator();
         }
-        menu.addItem (i + 1, items[i], true, param != nullptr && i == index);
+        menu.addItem (i + 1, items[i], true, param != nullptr ? i == index : i == current);
     }
     return menu;
 }
 
-void ChoiceBox::mouseDown (const juce::MouseEvent&)
+void ChoiceBox::mouseDown (const juce::MouseEvent& e)
 {
+    if (param == nullptr && arrowCount > 0)
+    {
+        const auto box = boxArea();
+        if (e.x < box.getX() + arrowWidth)
+            return step (-1);
+        if (e.x >= box.getRight() - arrowWidth)
+            return step (+1);
+    }
     auto menu = buildMenu();
 
     juce::Component::SafePointer<ChoiceBox> safe (this);
@@ -357,6 +424,79 @@ void ChoiceBox::mouseDown (const juce::MouseEvent&)
                             else if (safe->onPick)
                                 safe->onPick (result - 1);
                         });
+}
+
+// ---- DrawerBar ---------------------------------------------------------------
+
+DrawerBar::DrawerBar (juce::String t) : title (std::move (t))
+{
+    setOpaque (true);
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+}
+
+void DrawerBar::setOpen (bool shouldBeOpen)
+{
+    if (open != shouldBeOpen)
+    {
+        open = shouldBeOpen;
+        repaint();
+    }
+}
+
+void DrawerBar::setSummary (const juce::String& text)
+{
+    if (summary != text)
+    {
+        summary = text;
+        repaint();
+    }
+}
+
+void DrawerBar::mouseDown (const juce::MouseEvent&)
+{
+    if (onToggle)
+        onToggle();
+}
+
+void DrawerBar::paint (juce::Graphics& g)
+{
+    using namespace retro;
+    auto r = getLocalBounds();
+    g.fillAll (paper);
+    g.setColour (ink);
+    g.drawRect (r, 1);
+    stripes (g, r.reduced (3, 4).withTrimmedTop (1));
+
+    // disclosure triangle in a box, like a Finder list
+    auto tri = juce::Rectangle<int> (6, 2, 16, r.getHeight() - 4);
+    g.setColour (paper);
+    g.fillRect (tri.expanded (2, 0));
+    g.setColour (ink);
+    juce::Path p;
+    const float cx = (float) tri.getCentreX(), cy = (float) tri.getCentreY();
+    if (open)
+        p.addTriangle (cx - 5.0f, cy - 2.5f, cx + 5.0f, cy - 2.5f, cx, cy + 3.5f);
+    else
+        p.addTriangle (cx - 2.5f, cy - 5.0f, cx - 2.5f, cy + 5.0f, cx + 3.5f, cy);
+    g.fillPath (p);
+
+    g.setFont (font (12.0f));
+    const int tw = juce::GlyphArrangement::getStringWidthInt (font (12.0f), title) + 14;
+    auto titleBox = juce::Rectangle<int> (tri.getRight() + 4, 1, tw, r.getHeight() - 2);
+    g.fillRect (titleBox);
+    g.setColour (paper);
+    g.drawText (title, titleBox, juce::Justification::centred, false);
+
+    if (summary.isNotEmpty())
+    {
+        g.setFont (font (10.0f));
+        const int sw = juce::GlyphArrangement::getStringWidthInt (font (10.0f), summary) + 14;
+        auto box = juce::Rectangle<int> (r.getRight() - sw - 6, 2, sw, r.getHeight() - 4);
+        g.setColour (paper);
+        g.fillRect (box);
+        g.setColour (ink);
+        g.drawText (summary, box, juce::Justification::centred, false);
+    }
 }
 
 // ---- RetroButton -----------------------------------------------------------
@@ -643,10 +783,17 @@ void PartialEditor::commit()
 
 // ---- ArpScreen ----------------------------------------------------------------
 
-ArpScreen::ArpScreen (GranaProcessor& p, juce::RangedAudioParameter& modeParam) : processor (p), mode (modeParam)
+ArpScreen::ArpScreen (GranaProcessor& p, juce::RangedAudioParameter& modeParam, juce::RangedAudioParameter& lowParam,
+                      juce::RangedAudioParameter& highParam)
+    : processor (p), mode (modeParam), low (lowParam), high (highParam)
 {
     setOpaque (true);
     reload();
+}
+
+float ArpScreen::pitchOf (int k) const
+{
+    return std::log2 (juce::jmax (1e-3f, table.ratio[k])) + table.cents[k] / 1200.0f;
 }
 
 void ArpScreen::reload()
@@ -656,9 +803,117 @@ void ArpScreen::reload()
     for (int k = 0; k < SPECTRUM_PARTIALS; ++k)
         if (table.amp[k] > 0.0f)
             order[count++] = k;
-    auto pitch = [this] (int k) { return std::log2 (juce::jmax (1e-3f, table.ratio[k])) + table.cents[k] / 1200.0f; };
-    std::stable_sort (order, order + count, [&pitch] (int a, int b) { return pitch (a) < pitch (b); });
+    std::stable_sort (order, order + count, [this] (int a, int b) { return pitchOf (a) < pitchOf (b); });
+
+    // the view spans the drawn partials, at least two octaves, inside the range of the region
+    float lo = 0.0f, hi = 2.0f;
+    if (count > 0)
+    {
+        lo = pitchOf (order[0]);
+        hi = pitchOf (order[count - 1]);
+    }
+    const float span = juce::jmax (2.0f, hi - lo);
+    const float pad = 0.06f * span;
+    viewLo = juce::jmax (ENGINE_ARP_LOW_OPEN, 0.5f * (lo + hi) - 0.5f * span - pad);
+    viewHi = juce::jmin (ENGINE_ARP_HIGH_OPEN, viewLo + span + 2.0f * pad);
     repaint();
+}
+
+float ArpScreen::xOf (float octave) const
+{
+    const float left = 4.0f, width = (float) getWidth() - 8.0f;
+    return left + (octave - viewLo) / (viewHi - viewLo) * width;
+}
+
+float ArpScreen::octaveAt (float x) const
+{
+    const float left = 4.0f, width = juce::jmax (1.0f, (float) getWidth() - 8.0f);
+    return viewLo + (x - left) / width * (viewHi - viewLo);
+}
+
+void ArpScreen::regionPixels (float& x0, float& x1) const
+{
+    const float lo = low.convertFrom0to1 (low.getValue());
+    const float hi = high.convertFrom0to1 (high.getValue());
+    x0 = lo <= ENGINE_ARP_LOW_OPEN ? 1.0f : juce::jlimit (1.0f, (float) getWidth() - 1.0f, xOf (lo));
+    x1 = hi >= ENGINE_ARP_HIGH_OPEN ? (float) getWidth() - 1.0f : juce::jlimit (1.0f, (float) getWidth() - 1.0f, xOf (hi));
+}
+
+void ArpScreen::setRegion (float lowOct, float highOct)
+{
+    if (lowOct > highOct)
+        std::swap (lowOct, highOct);
+    // dragged to an end of the view: open on that side
+    if (lowOct <= viewLo + 1e-3f)
+        lowOct = ENGINE_ARP_LOW_OPEN;
+    if (highOct >= viewHi - 1e-3f)
+        highOct = ENGINE_ARP_HIGH_OPEN;
+    low.setValueNotifyingHost (low.convertTo0to1 (lowOct));
+    high.setValueNotifyingHost (high.convertTo0to1 (highOct));
+    refresh();
+}
+
+void ArpScreen::mouseMove (const juce::MouseEvent& e)
+{
+    float x0, x1;
+    regionPixels (x0, x1);
+    const bool full = low.convertFrom0to1 (low.getValue()) <= ENGINE_ARP_LOW_OPEN
+                   && high.convertFrom0to1 (high.getValue()) >= ENGINE_ARP_HIGH_OPEN;
+    const bool onEdge = ! full && (std::abs ((float) e.x - x0) < 4.0f || std::abs ((float) e.x - x1) < 4.0f);
+    setMouseCursor (onEdge ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::CrosshairCursor);
+}
+
+void ArpScreen::mouseDown (const juce::MouseEvent& e)
+{
+    float x0, x1;
+    regionPixels (x0, x1);
+    const float x = (float) e.x;
+    const bool full = low.convertFrom0to1 (low.getValue()) <= ENGINE_ARP_LOW_OPEN
+                   && high.convertFrom0to1 (high.getValue()) >= ENGINE_ARP_HIGH_OPEN;
+    low.beginChangeGesture();
+    high.beginChangeGesture();
+    if (! full && std::abs (x - x0) < 4.0f)
+        drag = Drag::lowEdge;
+    else if (! full && std::abs (x - x1) < 4.0f)
+        drag = Drag::highEdge;
+    else
+    {
+        drag = Drag::draw;
+        anchor = octaveAt (x);
+    }
+}
+
+void ArpScreen::mouseDrag (const juce::MouseEvent& e)
+{
+    const float at = juce::jlimit (viewLo, viewHi, octaveAt ((float) e.x));
+    const float lo = juce::jmax (viewLo, low.convertFrom0to1 (low.getValue()));
+    const float hi = juce::jmin (viewHi, high.convertFrom0to1 (high.getValue()));
+    switch (drag)
+    {
+        case Drag::draw:     if (e.getDistanceFromDragStartX() != 0) setRegion (juce::jlimit (viewLo, viewHi, anchor), at); break;
+        case Drag::lowEdge:  setRegion (at, hi); break;
+        case Drag::highEdge: setRegion (lo, at); break;
+        case Drag::none:     break;
+    }
+}
+
+void ArpScreen::mouseUp (const juce::MouseEvent&)
+{
+    if (drag != Drag::none)
+    {
+        low.endChangeGesture();
+        high.endChangeGesture();
+    }
+    drag = Drag::none;
+}
+
+void ArpScreen::mouseDoubleClick (const juce::MouseEvent&)
+{
+    low.beginChangeGesture();
+    high.beginChangeGesture();
+    setRegion (ENGINE_ARP_LOW_OPEN, ENGINE_ARP_HIGH_OPEN);
+    low.endChangeGesture();
+    high.endChangeGesture();
 }
 
 void ArpScreen::refresh()
@@ -672,8 +927,9 @@ void ArpScreen::refresh()
     float levels[SPECTRUM_PARTIALS];
     processor.readArp (levels);
 
-    const int maxHeight = getHeight() - 7;
-    bool changed = on != shownOn;
+    const int maxHeight = getHeight() - 9;
+    const float lo = low.getValue(), hi = high.getValue();
+    bool changed = on != shownOn || lo != shownLow || hi != shownHigh;
     for (int k = 0; k < SPECTRUM_PARTIALS; ++k)
     {
         const int h = on ? juce::roundToInt (juce::jlimit (0.0f, 1.0f, levels[k]) * (float) maxHeight) : 0;
@@ -681,6 +937,8 @@ void ArpScreen::refresh()
         shownHeight[k] = h;
     }
     shownOn = on;
+    shownLow = lo;
+    shownHigh = hi;
     if (changed)
         repaint();
 }
@@ -693,26 +951,53 @@ void ArpScreen::paint (juce::Graphics& g)
     g.setColour (ink);
     g.drawRect (r, 1);
 
-    const int base = r.getBottom() - 3;
-    if (count == 0)
-        return;
+    const float lowOct = low.convertFrom0to1 (low.getValue());
+    const float highOct = high.convertFrom0to1 (high.getValue());
+    const bool full = lowOct <= ENGINE_ARP_LOW_OPEN && highOct >= ENGINE_ARP_HIGH_OPEN;
+    float x0, x1;
+    regionPixels (x0, x1);
+    const int rx0 = (int) x0, rx1 = juce::jmax (rx0 + 1, (int) x1);
+
+    // the region: inverted, unless it holds every partial
+    if (! full)
+        g.fillRect (rx0, 1, rx1 - rx0, r.getHeight() - 2);
+
+    const int base = r.getBottom() - 4;
+    const int maxHeight = getHeight() - 9;
+    for (int i = 0; i < count; ++i)
+    {
+        const int k = order[i];
+        const float pitch = pitchOf (k);
+        const int x = (int) xOf (pitch);
+        const bool inside = (lowOct <= ENGINE_ARP_LOW_OPEN || pitch >= lowOct - 1e-4f)
+                         && (highOct >= ENGINE_ARP_HIGH_OPEN || pitch <= highOct + 1e-4f);
+        const bool inverted = ! full && x >= rx0 && x < rx1;
+        g.setColour (inverted ? paper : ink);
+        if (! inside)
+        {
+            // left alone by the arpeggio: a thin stem at a third of the height, a dot on top
+            const int h = maxHeight / 3;
+            g.fillRect (x, base - h + 1, 1, h);
+            g.fillRect (x - 1, base - h, 3, 1);
+            continue;
+        }
+        const int h = shownHeight[k];
+        if (h > 0)
+            g.fillRect (x - 1, base - h + 1, 3, h);
+        else
+            g.fillRect (x - 1, base, 3, 1);
+    }
+
     if (! shownOn)
     {
         g.setFont (font (10.0f));
-        g.drawText ("ARP OFF", r, juce::Justification::centred, false);
-        return;
-    }
-
-    // one slot per audible partial, low to high; a dot on the baseline when silent
-    const float slot = (float) (r.getWidth() - 8) / (float) count;
-    const int barW = juce::jlimit (1, 6, (int) slot - 2);
-    for (int i = 0; i < count; ++i)
-    {
-        const int x = r.getX() + 4 + (int) ((float) i * slot + 0.5f * (slot - (float) barW));
-        const int h = shownHeight[order[i]];
-        if (h > 0)
-            g.fillRect (x, base - h + 1, barW, h);
-        else
-            g.fillRect (x + barW / 2, base, 1, 1);
+        const juce::String text ("ARP OFF");
+        const int tw = juce::GlyphArrangement::getStringWidthInt (font (10.0f), text) + 8;
+        const auto label = juce::Rectangle<int> (tw, 13).withCentre (r.getCentre());
+        g.setColour (paper);
+        g.fillRect (label);
+        g.setColour (ink);
+        g.drawRect (label, 1);
+        g.drawText (text, label, juce::Justification::centred, false);
     }
 }

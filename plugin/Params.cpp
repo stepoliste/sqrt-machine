@@ -15,6 +15,9 @@ const float delayBeats[] { 0.125f, 0.25f, 0.375f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f,
 const juce::StringArray lfoSyncNames { "Free", "4 bars", "2 bars", "1 bar", "1/2", "1/4", "1/8", "1/16" };
 const float lfoSyncBeats[] { 0.0f, 16.0f, 8.0f, 4.0f, 2.0f, 1.0f, 0.5f, 0.25f };
 
+const juce::StringArray phaserStageNames { "4", "6", "8", "12" };
+const int phaserStages[] { 4, 6, 8, 12 };
+
 const juce::StringArray artModeNames { "Hold", "Bloom", "Shuffle", "Echo", "Rewind", "Whisper", "Robot" };
 
 const juce::StringArray arpModeNames { "Off", "Up", "Down", "Up/Down", "Random", "Strum", "Strike", "Rain", "Sweep" };
@@ -31,14 +34,16 @@ namespace
     X (grn_level) X (grn_position) X (grn_scan) X (grn_size) X (grn_density) X (grn_spray) X (grn_jitter) \
     X (grn_reverse) X (grn_octjump) \
     X (flt_type) X (flt_cutoff) X (flt_res) X (flt_env) X (flt_key) X (flt_drive) \
-    X (pit_coarse) X (pit_fine) X (pit_glide) X (pit_bend) \
+    X (pit_coarse) X (pit_fine) X (pit_glide) X (pit_bend) X (pit_mode) \
     X (amp_attack) X (amp_decay) X (amp_sustain) X (amp_release) X (amp_velo) X (amp_pluck) \
     X (fen_attack) X (fen_decay) X (fen_sustain) X (fen_release) \
     X (lfo_shape) X (lfo_sync) X (lfo_rate) X (lfo_cutoff) X (lfo_pos) X (lfo_pitch) X (lfo_stretch) X (lfo_fft) \
     X (lfo2_shape) X (lfo2_sync) X (lfo2_rate) X (lfo2_cutoff) X (lfo2_pos) X (lfo2_pitch) X (lfo2_stretch) X (lfo2_fft) \
-    X (arp_mode) X (arp_rate) X (arp_decay) X (arp_bed) X (arp_width) X (arp_human) \
+    X (arp_mode) X (arp_rate) X (arp_decay) X (arp_bed) X (arp_width) X (arp_human) X (arp_low) X (arp_high) \
     X (st_size) X (st_chance) X (st_reverse) \
     X (cr_bits) X (cr_down) X (cr_mix) \
+    X (ph_stages) X (ph_rate) X (ph_depth) X (ph_freq) X (ph_res) X (ph_mix) \
+    X (fl_time) X (fl_rate) X (fl_depth) X (fl_feedback) X (fl_mix) \
     X (chr_mix) X (chr_rate) \
     X (dly_time) X (dly_feedback) X (dly_tone) X (dly_mix) \
     X (rvb_size) X (rvb_damp) X (rvb_mix) \
@@ -152,7 +157,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     // PITCH
     addFloat (l, pit_coarse, "Coarse", -24.0f, 24.0f, 0.0f, Fmt::two, 0.0f, 1.0f);
     addFloat (l, pit_fine, "Fine", -100.0f, 100.0f, 0.0f, Fmt::cents);
-    addFloat (l, pit_glide, "Glide", 0.0f, 2000.0f, 0.0f, Fmt::two, 200.0f);
+    addFloat (l, pit_glide, "Glide", 0.0f, 2000.0f, 0.0f, Fmt::ms, 200.0f);
+    addChoice (l, pit_mode, "Voice Mode", { "Poly", "Mono", "Legato" }, 0);
     addFloat (l, pit_bend, "Bend Range", 0.0f, 24.0f, 2.0f, Fmt::two, 0.0f, 1.0f);
 
     // AMP ENV
@@ -195,6 +201,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     addFloat (l, arp_bed, "Arp Bed", 0.0f, 1.0f, 0.0f);
     addFloat (l, arp_width, "Arp Width", 1.0f, 8.0f, 1.0f, Fmt::integer, 0.0f, 1.0f);
     addFloat (l, arp_human, "Arp Human", 0.0f, 1.0f, 0.0f);
+    addFloat (l, arp_low, "Arp Region Low", ENGINE_ARP_LOW_OPEN, ENGINE_ARP_HIGH_OPEN, ENGINE_ARP_LOW_OPEN, Fmt::octave);
+    addFloat (l, arp_high, "Arp Region High", ENGINE_ARP_LOW_OPEN, ENGINE_ARP_HIGH_OPEN, ENGINE_ARP_HIGH_OPEN, Fmt::octave);
 
     // ST
     addChoice (l, st_size, "Stutter Size", stutterNames, 2);
@@ -207,6 +215,19 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     addFloat (l, cr_mix, "Crush Mix", 0.0f, 1.0f, 0.0f);
 
     // CHR
+    // PHASER, FLANGER
+    addChoice (l, ph_stages, "Phaser Stages", phaserStageNames, 1);
+    addFloat (l, ph_rate, "Phaser Rate", 0.02f, 10.0f, 0.3f, Fmt::hz, 0.5f);
+    addFloat (l, ph_depth, "Phaser Sweep", 0.0f, 1.0f, 0.6f);
+    addFloat (l, ph_freq, "Phaser Freq", 60.0f, 6000.0f, 700.0f, Fmt::hz, 700.0f);
+    addFloat (l, ph_res, "Phaser Resonance", 0.0f, 1.0f, 0.4f);
+    addFloat (l, ph_mix, "Phaser Mix", 0.0f, 1.0f, 0.0f);
+    addFloat (l, fl_time, "Flanger Time", 0.3f, 12.0f, 2.5f, Fmt::two, 2.5f);
+    addFloat (l, fl_rate, "Flanger Rate", 0.02f, 10.0f, 0.15f, Fmt::hz, 0.5f);
+    addFloat (l, fl_depth, "Flanger Sweep", 0.0f, 1.0f, 0.5f);
+    addFloat (l, fl_feedback, "Flanger Feedback", -0.95f, 0.95f, 0.5f);
+    addFloat (l, fl_mix, "Flanger Mix", 0.0f, 1.0f, 0.0f);
+
     addFloat (l, chr_mix, "Chorus", 0.0f, 1.0f, 0.0f);
     addFloat (l, chr_rate, "Chorus Rate", 0.05f, 5.0f, 0.35f, Fmt::two, 0.7f);
 
@@ -304,6 +325,7 @@ void Reader::fill (engine_params& p) const
     p.coarse_semi = get (pit_coarse);
     p.fine_cents = get (pit_fine);
     p.glide_ms = get (pit_glide);
+    p.voice_mode = choiceIndex (get (pit_mode), 3);
     p.bend_range_semi = get (pit_bend);
 
     // ENVELOPES
@@ -343,6 +365,8 @@ void Reader::fill (engine_params& p) const
     p.arp.bed = get (arp_bed);
     p.arp.width = get (arp_width);
     p.arp.human = get (arp_human);
+    p.arp.low_oct = get (arp_low);
+    p.arp.high_oct = get (arp_high);
 
     // FX
     p.fx.stutter_beats = stutterBeats[choiceIndex (get (st_size), stutterNames.size())];
@@ -351,6 +375,17 @@ void Reader::fill (engine_params& p) const
     p.fx.crush_bits = get (cr_bits);
     p.fx.crush_down = get (cr_down);
     p.fx.crush_mix = get (cr_mix);
+    p.fx.phaser_stages = phaserStages[choiceIndex (get (ph_stages), phaserStageNames.size())];
+    p.fx.phaser_rate_hz = get (ph_rate);
+    p.fx.phaser_depth = get (ph_depth);
+    p.fx.phaser_freq = get (ph_freq);
+    p.fx.phaser_res = get (ph_res);
+    p.fx.phaser_mix = get (ph_mix);
+    p.fx.flanger_ms = get (fl_time);
+    p.fx.flanger_rate_hz = get (fl_rate);
+    p.fx.flanger_depth = get (fl_depth);
+    p.fx.flanger_feedback = get (fl_feedback);
+    p.fx.flanger_mix = get (fl_mix);
     p.fx.chorus_mix = get (chr_mix);
     p.fx.chorus_rate_hz = get (chr_rate);
     p.fx.delay_beats = delayBeats[choiceIndex (get (dly_time), delayNames.size())];

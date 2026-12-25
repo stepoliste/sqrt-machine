@@ -170,5 +170,89 @@ int main(void)
             q->arp.mode = ((int)(t / 0.5f)) % 2 ? ENGINE_ARP_STRIKE : ENGINE_ARP_OFF;
         });
     }
+    /* arpeggio region: only the upper partials are struck, the low ones keep sounding */
+    {
+        engine_params p = base;
+        p.arp.mode = ENGINE_ARP_UP;
+        p.arp.decay_ms = 500.0f;
+        p.arp.low_oct = 2.0f;
+        p.arp.high_oct = 4.0f;
+        render("arp_region_up", p, NULL, chord, 10.0f);
+        p.arp.mode = ENGINE_ARP_STRUM;
+        p.arp.width = 4.0f;
+        render("arp_region_strum", p, NULL, chord, 10.0f);
+        /* the region sweeping: partials cross the edge while ringing */
+        render("arp_region_moving", p, NULL, single, 10.0f, 100.0, [](engine_params *q, float t) {
+            q->arp.mode = ENGINE_ARP_UP;
+            q->arp.low_oct = 0.5f + 2.5f * (0.5f + 0.5f * sinf(t * 1.3f));
+            q->arp.high_oct = q->arp.low_oct + 1.0f;
+        });
+        render("arp_region_moving_sweep", p, NULL, chord, 10.0f, 100.0, [](engine_params *q, float t) {
+            q->arp.mode = ENGINE_ARP_SWEEP;
+            q->arp.width = 2.0f;
+            q->arp.low_oct = 0.5f + 2.5f * (0.5f + 0.5f * sinf(t * 2.1f));
+            q->arp.high_oct = q->arp.low_oct + 1.2f;
+        });
+        render("arp_region_jumps", p, NULL, chord, 10.0f, 100.0, [](engine_params *q, float t) {
+            static const int modes[] = {ENGINE_ARP_UP, ENGINE_ARP_SWEEP, ENGINE_ARP_STRIKE, ENGINE_ARP_RAIN};
+            q->arp.mode = modes[((int)(t / 1.7f)) % 4];
+            q->arp.low_oct = ((int)(t / 0.45f)) % 2 ? 1.0f : 3.0f;
+            q->arp.high_oct = ((int)(t / 0.65f)) % 2 ? 4.0f : 6.5f;
+        });
+        render("arp_region_empty", p, NULL, single, 6.0f, 100.0, [](engine_params *q, float t) {
+            q->arp.mode = ENGINE_ARP_UP;
+            q->arp.low_oct = t < 3.0f ? 5.8f : -1.0f;   /* nothing there, then everything */
+            q->arp.high_oct = 6.5f;
+        });
+    }
+
+    /* mono, legato and glide */
+    {
+        std::vector<ev> line = {{0.0f, 48}, {0.8f, 55}, {1.0f, -48}, {1.6f, 60}, {1.7f, -55}, {2.6f, 58}, {3.4f, -60},
+                                {3.4f, -58}, {4.0f, 43}, {4.5f, 50}, {5.0f, -50}, {6.0f, -43}};
+        engine_params p = base;
+        p.glide_ms = 120.0f;
+        p.amp_attack_ms = 5.0f;
+        p.amp_release_ms = 300.0f;
+        p.voice_mode = ENGINE_VOICE_MONO;
+        render("voice_mono_glide", p, NULL, line, 7.0f);
+        p.voice_mode = ENGINE_VOICE_LEGATO;
+        render("voice_legato_glide", p, NULL, line, 7.0f);
+        p.voice_mode = ENGINE_VOICE_POLY;
+        render("voice_poly_glide", p, NULL, line, 7.0f);
+        render("voice_mode_switch", p, NULL, line, 7.0f, 100.0, [](engine_params *q, float t) {
+            q->voice_mode = ((int)(t / 1.3f)) % ENGINE_VOICE_COUNT;
+        });
+    }
+
+    /* phaser and flanger */
+    {
+        engine_params p = base;
+        p.amp_attack_ms = 300.0f;
+        p.fx.phaser_mix = 1.0f;
+        p.fx.phaser_res = 0.7f;
+        p.fx.phaser_depth = 0.8f;
+        p.fx.phaser_rate_hz = 0.4f;
+        render("fx_phaser6", p, NULL, chord, 10.0f);
+        p.fx.phaser_stages = 12;
+        p.fx.phaser_res = 1.0f;
+        render("fx_phaser12_maxres", p, NULL, chord, 10.0f);
+        p = base;
+        p.amp_attack_ms = 300.0f;
+        p.fx.flanger_mix = 1.0f;
+        p.fx.flanger_feedback = 0.8f;
+        p.fx.flanger_depth = 0.7f;
+        p.fx.flanger_rate_hz = 0.2f;
+        render("fx_flanger_pos", p, NULL, chord, 10.0f);
+        p.fx.flanger_feedback = -0.95f;
+        p.fx.flanger_ms = 0.4f;
+        p.fx.flanger_depth = 1.0f;
+        render("fx_flanger_neg_extreme", p, NULL, chord, 10.0f);
+        render("fx_toggle", p, NULL, chord, 10.0f, 100.0, [](engine_params *q, float t) {
+            q->fx.phaser_mix = ((int)(t / 0.7f)) % 2 ? 1.0f : 0.0f;
+            q->fx.flanger_mix = ((int)(t / 1.1f)) % 2 ? 1.0f : 0.0f;
+        });
+        render("fx_dry_ref", base, NULL, chord, 10.0f);
+    }
     return 0;
 }

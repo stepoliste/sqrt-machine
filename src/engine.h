@@ -26,6 +26,15 @@ enum engine_filter_type {
     ENGINE_FILTER_COUNT
 };
 
+/* Poly: 8 voices. Mono: one voice, every note restarts the envelopes. Legato: one voice, overlapping notes only
+   change pitch (and glide). In both mono modes releasing a key goes back to the last key still held. */
+enum engine_voice_mode {
+    ENGINE_VOICE_POLY,
+    ENGINE_VOICE_MONO,
+    ENGINE_VOICE_LEGATO,
+    ENGINE_VOICE_COUNT
+};
+
 /* Harmonic arpeggiator: patterns that strike the drawn partials one by one, or all together. */
 enum engine_arp_mode {
     ENGINE_ARP_OFF,
@@ -40,6 +49,9 @@ enum engine_arp_mode {
     ENGINE_ARP_COUNT
 };
 
+#define ENGINE_ARP_LOW_OPEN (-1.0f)
+#define ENGINE_ARP_HIGH_OPEN 6.5f
+
 struct engine_arp_params {
     int   mode;
     float step_beats;   /* one step, in beats */
@@ -47,6 +59,8 @@ struct engine_arp_params {
     float bed;          /* 0..1, level of the partials between strikes (1 = arpeggio inaudible) */
     float width;        /* 1..8, see the modes */
     float human;        /* 0..1, random accents and timing */
+    float low_oct;      /* region: only partials between these octaves above the note are arpeggiated; */
+    float high_oct;     /* the others play on untouched. <= ENGINE_ARP_LOW_OPEN / >= ENGINE_ARP_HIGH_OPEN: no limit */
 };
 
 struct engine_lfo_params {
@@ -84,6 +98,7 @@ struct engine_params {
     float fine_cents;
     float glide_ms;
     float bend_range_semi;
+    int   voice_mode;       /* enum engine_voice_mode */
 
     /* AMP ENV, FILTER ENV */
     float amp_attack_ms, amp_decay_ms, amp_sustain, amp_release_ms;

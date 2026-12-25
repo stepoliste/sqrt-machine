@@ -25,6 +25,9 @@ namespace presets
 {
 int count();
 juce::String name (int index);
+int source (int index);   // the SOURCE a preset starts from
+std::vector<std::pair<int, juce::String>> sections();   // first preset of each type, and its title
+int unknownIds (const juce::AudioProcessorValueTreeState& state);   // developer check: typos in preset ids
 
 // Sets every parameter (defaults first, then the preset's values) and fills the drawn table.
 void apply (int index, juce::AudioProcessorValueTreeState& state, spectrum_table& table);

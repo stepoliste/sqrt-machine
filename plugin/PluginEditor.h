@@ -17,7 +17,8 @@ public:
     void resized() override;
 
     static constexpr int designWidth = 1280;
-    static constexpr int designHeight = 696;
+    static constexpr int closedHeight = 626;   // effects drawer folded
+    static constexpr int openHeight = 822;     // effects drawer open
 
 private:
     // Everything is laid out at design size inside this component, then scaled as a whole.
@@ -66,13 +67,19 @@ private:
     Panel* arpPanel = nullptr;
     ArpScreen* arpScreen = nullptr;
     ChoiceBox* arpMode = nullptr;
+    ChoiceBox* sourceBox = nullptr;
+    void showSource();
     ChoiceBox* arpRate = nullptr;
     ValueBox* arpKnobs[4] {};
     RetroButton* prevButton = nullptr;
     RetroButton* nextButton = nullptr;
     RetroButton* mutateButton = nullptr;
     RetroButton* freezeButton = nullptr;
-    static constexpr int numRows = 5;
+    static constexpr int numRows = 6;   // rows 4 and 5 live in the effects drawer
+    DrawerBar* drawerBar = nullptr;
+    bool drawerOpen = false;
+    void setDrawerOpen (bool open);
+    juce::String effectsSummary();
     std::vector<PanelRow> rows[numRows];
 
     juce::Rectangle<int> programBox, infoArea;

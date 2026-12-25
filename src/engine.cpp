@@ -111,6 +111,7 @@ struct voice {
     double arp_start_beats;
     float arp_sweep;          /* SWEEP position in steps */
     float arp_mix;            /* 0 = plain partials, 1 = arpeggio */
+    float arp_free[P];        /* 1 = outside the region: the arpeggio leaves the partial alone (crossfaded) */
 
     struct adsr amp_env, filter_env;
     struct svf filter_l, filter_r, filter_l2, filter_r2;
@@ -126,6 +127,8 @@ struct engine {
     double free_beats;     /* never resets: stutter grid when the host is stopped */
     float bend;
     float last_freq;
+    int held[16];          /* mono modes: keys held, oldest first */
+    int held_count;
     float volume;
     uint64_t note_counter;
 
@@ -145,6 +148,7 @@ struct engine {
     /* arpeggiator: the audible partials from low to high, and how much a strike may lift each one */
     int arp_order[P];
     int arp_count;
+    uint8_t arp_in[P];        /* partial lies inside the drawn region */
     float arp_boost[P];
     int64_t arp_step_index;
     struct artifacts artifacts;
@@ -207,6 +211,8 @@ void engine_params_default(struct engine_params *p)
     p->arp.step_beats = 0.25f;
     p->arp.decay_ms = 600.0f;
     p->arp.width = 1.0f;
+    p->arp.low_oct = ENGINE_ARP_LOW_OPEN;
+    p->arp.high_oct = ENGINE_ARP_HIGH_OPEN;
 
     p->artifacts.order = 10;
     p->artifacts.hold_beats = 0.25f;
@@ -249,6 +255,8 @@ struct engine *engine_create(float sample_rate)
     e->bpm = 120.0;
     e->volume = 0.0f;
     engine_params_default(&e->params);
+    for (int k = 0; k < P; k++)
+        e->arp_in[k] = 1;
     engine_default_table(e);
     e->table_dirty = 1;
 
@@ -334,13 +342,71 @@ static struct voice *engine_pick_voice(struct engine *e)
     return best;
 }
 
+static void held_remove(struct engine *e, int note)
+{
+    int j = 0;
+
+    for (int i = 0; i < e->held_count; i++)
+        if (e->held[i] != note)
+            e->held[j++] = e->held[i];
+    e->held_count = j;
+}
+
+static struct voice *engine_newest_voice(struct engine *e)
+{
+    struct voice *best = NULL;
+
+    for (int i = 0; i < ENGINE_VOICES; i++) {
+        struct voice *v = &e->voices[i];
+
+        if (v->active && (!best || v->age > best->age))
+            best = v;
+    }
+    return best;
+}
+
+static void voice_start(struct engine *e, struct voice *v, int note, float velocity);
+
 void engine_note_on(struct engine *e, int note, float velocity)
 {
-    struct voice *v;
+    int mode = e->params.voice_mode;
+
+    if (mode == ENGINE_VOICE_MONO || mode == ENGINE_VOICE_LEGATO) {
+        struct voice *v = engine_newest_voice(e);
+
+        held_remove(e, note);
+        if (e->held_count == (int)(sizeof e->held / sizeof e->held[0]))
+            held_remove(e, e->held[0]);
+        e->held[e->held_count++] = note;
+
+        /* one voice: the others (left over from poly) are released */
+        for (int i = 0; i < ENGINE_VOICES; i++) {
+            struct voice *o = &e->voices[i];
+
+            if (o != v && o->gate) {
+                o->gate = 0;
+                adsr_gate_off(&o->amp_env);
+                adsr_gate_off(&o->filter_env);
+            }
+        }
+        if (v && v->gate && mode == ENGINE_VOICE_LEGATO) {
+            /* legato: only the pitch moves, from where it is */
+            v->note = note;
+            e->last_freq = engine_note_freq(note);
+            return;
+        }
+        voice_start(e, v ? v : engine_pick_voice(e), note, velocity);
+        return;
+    }
+    e->held_count = 0;
+    voice_start(e, engine_pick_voice(e), note, velocity);
+}
+
+static void voice_start(struct engine *e, struct voice *v, int note, float velocity)
+{
     int was_active;
     float freq = engine_note_freq(note);
 
-    v = engine_pick_voice(e);
     was_active = v->active;
     v->note = note;
     v->velocity = clampf(velocity, 0.0f, 1.0f);
@@ -351,7 +417,10 @@ void engine_note_on(struct engine *e, int note, float velocity)
     v->arp_fire = 1;
     v->arp_sweep = 0.0f;
     v->arp_start_beats = e->host_playing ? e->host_ppq : e->free_beats;
-    v->freq = e->params.glide_ms > 0.0f && e->last_freq > 0.0f ? e->last_freq : freq;
+    if (e->params.glide_ms > 0.0f && was_active && e->params.voice_mode != ENGINE_VOICE_POLY)
+        ;   /* the mono voice glides on from wherever its pitch is now */
+    else
+        v->freq = e->params.glide_ms > 0.0f && e->last_freq > 0.0f ? e->last_freq : freq;
     e->last_freq = freq;
 
     for (int k = 0; k < P; k++) {
@@ -381,6 +450,7 @@ void engine_note_on(struct engine *e, int note, float velocity)
             v->arp_accent[k] = 0.0f;
             v->arp_wait[k] = -1.0f;
             v->arp_rising[k] = 0;
+            v->arp_free[k] = e->arp_in[k] ? 0.0f : 1.0f;
         }
         v->amp_env = adsr{};
         v->filter_env = adsr{};
@@ -396,6 +466,21 @@ void engine_note_on(struct engine *e, int note, float velocity)
 
 void engine_note_off(struct engine *e, int note)
 {
+    if (e->params.voice_mode == ENGINE_VOICE_MONO || e->params.voice_mode == ENGINE_VOICE_LEGATO) {
+        held_remove(e, note);
+        if (e->held_count > 0) {
+            /* back to the last key still held, without a new attack */
+            for (int i = 0; i < ENGINE_VOICES; i++) {
+                struct voice *v = &e->voices[i];
+
+                if (v->active && v->gate && v->note == note) {
+                    v->note = e->held[e->held_count - 1];
+                    e->last_freq = engine_note_freq(v->note);
+                }
+            }
+            return;
+        }
+    }
     for (int i = 0; i < ENGINE_VOICES; i++) {
         struct voice *v = &e->voices[i];
 
@@ -409,6 +494,7 @@ void engine_note_off(struct engine *e, int note)
 
 void engine_all_notes_off(struct engine *e)
 {
+    e->held_count = 0;
     for (int i = 0; i < ENGINE_VOICES; i++) {
         struct voice *v = &e->voices[i];
 
@@ -668,8 +754,12 @@ static void engine_arp_prepare(struct engine *e, const struct engine_arp_params 
 
     for (int k = 0; k < P; k++) {
         float g = e->table_gain[k];
+        float lr = e->table_lr[k];
 
-        if (g <= 0.0f)
+        /* only the region is arpeggiated, and only the region sets the level of the strikes */
+        e->arp_in[k] = (ap->low_oct <= ENGINE_ARP_LOW_OPEN || lr >= ap->low_oct - 1e-4f)
+                    && (ap->high_oct >= ENGINE_ARP_HIGH_OPEN || lr <= ap->high_oct + 1e-4f);
+        if (g <= 0.0f || !e->arp_in[k])
             continue;
         energy += g * g;
         gmax = fmaxf(gmax, g);
@@ -686,7 +776,7 @@ static void engine_arp_prepare(struct engine *e, const struct engine_arp_params 
         return;
 
     for (int k = 0; k < P; k++)
-        if (e->table_gain[k] > 0.0f)
+        if (e->table_gain[k] > 0.0f && e->arp_in[k])
             flat_energy += powf(e->table_gain[k] / gmax, 2.0f * ARP_KEEP);
 
     /*
@@ -709,7 +799,7 @@ static void engine_arp_prepare(struct engine *e, const struct engine_arp_params 
     for (int k = 0; k < P; k++) {
         float g = e->table_gain[k];
 
-        e->arp_boost[k] = g > 0.0f ? scale * powf(g / gmax, ARP_KEEP) / g : 0.0f;
+        e->arp_boost[k] = g > 0.0f && e->arp_in[k] ? scale * powf(g / gmax, ARP_KEEP) / g : 0.0f;
     }
 }
 
@@ -815,14 +905,13 @@ static int voice_arp(struct engine *e, struct voice *v, const struct arp_block *
         v->arp_start_beats = ab->beats;
     }
     v->arp_mix = on ? fminf(1.0f, v->arp_mix + mix_step) : fmaxf(0.0f, v->arp_mix - mix_step);
-    if (v->arp_mix <= 0.0f || n == 0) {
-        if (v->arp_mix <= 0.0f) {
-            /* fully off: forget the strikes, the next switch-on starts clean */
-            for (int k = 0; k < P; k++) {
-                v->arp_level[k] = 0.0f;
-                v->arp_wait[k] = -1.0f;
-                v->arp_rising[k] = 0;
-            }
+    if (v->arp_mix <= 0.0f) {
+        /* fully off: forget the strikes, the next switch-on starts clean */
+        for (int k = 0; k < P; k++) {
+            v->arp_level[k] = 0.0f;
+            v->arp_wait[k] = -1.0f;
+            v->arp_rising[k] = 0;
+            v->arp_free[k] = e->arp_in[k] ? 0.0f : 1.0f;
         }
         v->arp_fire = 0;
         return 0;
@@ -900,7 +989,11 @@ static int voice_arp(struct engine *e, struct voice *v, const struct arp_block *
 
     for (int k = 0; k < P; k++) {
         float f = bed + (1.0f - bed) * v->arp_accent[k] * v->arp_level[k];
+        float free = v->arp_free[k];
 
+        /* a partial that leaves or enters the region crossfades in about 20 ms */
+        v->arp_free[k] = e->arp_in[k] ? fmaxf(0.0f, free - mix_step) : fminf(1.0f, free + mix_step);
+        f = free + (1.0f - free) * f;
         factor[k] = 1.0f + v->arp_mix * (f - 1.0f);
     }
     return 1;

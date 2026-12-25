@@ -4,7 +4,7 @@
 
 /*
  * Master effects, in this order (same as the prototype's bottom row):
- *   ST (stutter) -> CR (bitcrush) -> CHR (chorus) -> DLY (delay) -> RVB (reverb) -> OUT (width)
+ *   ST (stutter) -> CR (bitcrush) -> PHASER -> FLANGER -> CHR (chorus) -> DLY (delay) -> RVB (reverb) -> OUT (width)
  * Each stage is skipped entirely when its mix/chance is 0.
  */
 struct fx_params {
@@ -17,6 +17,21 @@ struct fx_params {
     float crush_bits;       /* 1..16, fractional allowed */
     float crush_down;       /* 1..64, sample rate divider */
     float crush_mix;        /* 0..1 */
+
+    /* PHASER: analog-style sweeping all-pass stages with resonance (after the classic pedal phasers) */
+    int   phaser_stages;    /* 4, 6, 8 or 12 */
+    float phaser_rate_hz;
+    float phaser_depth;     /* 0..1, sweep of +-3 octaves at 1 */
+    float phaser_freq;      /* centre of the sweep, Hz */
+    float phaser_res;       /* 0..1 feedback */
+    float phaser_mix;       /* 0..1, 1 = deepest notches */
+
+    /* FLANGER: a short modulated bucket-brigade style delay with +- feedback */
+    float flanger_ms;       /* centre delay, 0.3..12 ms */
+    float flanger_rate_hz;
+    float flanger_depth;    /* 0..1, sweep of +-1.5 octaves of delay at 1 */
+    float flanger_feedback; /* -0.95..0.95 */
+    float flanger_mix;      /* 0..1 */
 
     /* CHR */
     float chorus_mix;       /* 0..1, the one knob: deeper and wetter */
@@ -54,6 +69,16 @@ struct fx {
 
     /* crush */
     float cr_phase, cr_hold[2];
+
+    /* phaser */
+    float ph_z[2][12], ph_fb[2], ph_a[2], ph_step[2], ph_phase;
+    int ph_count;           /* samples left until the next coefficient */
+    int ph_on;
+
+    /* flanger */
+    float *fl_buf[2];
+    int fl_mask, fl_write, fl_on;
+    float fl_phase, fl_time, fl_lp[2], fl_fb[2];
 
     /* chorus */
     float *ch_buf[2];

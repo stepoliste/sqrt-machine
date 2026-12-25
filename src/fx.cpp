@@ -7,6 +7,7 @@
 
 #define FX_STUTTER_SECONDS 4.0f
 #define FX_CHORUS_SECONDS 0.05f
+#define FX_FLANGER_SECONDS 0.06f
 #define FX_DELAY_SECONDS 4.5f
 #define FX_REVERB_MOD_MS 0.25f
 #define FX_REVERB_AP_GAIN 0.6f
@@ -33,6 +34,15 @@ void fx_params_default(struct fx_params *p)
     p->stutter_beats = 0.25f;
     p->crush_bits = 16.0f;
     p->crush_down = 1.0f;
+    p->phaser_stages = 6;
+    p->phaser_rate_hz = 0.3f;
+    p->phaser_depth = 0.6f;
+    p->phaser_freq = 700.0f;
+    p->phaser_res = 0.4f;
+    p->flanger_ms = 2.5f;
+    p->flanger_rate_hz = 0.15f;
+    p->flanger_depth = 0.5f;
+    p->flanger_feedback = 0.5f;
     p->chorus_mix = 0.0f;
     p->chorus_rate_hz = 0.35f;
     p->delay_beats = 0.75f;
@@ -49,9 +59,10 @@ int fx_init(struct fx *f, float sample_rate)
     int st = next_pow2((int)(FX_STUTTER_SECONDS * sample_rate));
     int ch = next_pow2((int)(FX_CHORUS_SECONDS * sample_rate));
     int dl = next_pow2((int)(FX_DELAY_SECONDS * sample_rate));
+    int fl = next_pow2((int)(FX_FLANGER_SECONDS * sample_rate));
     int mod = (int)(FX_REVERB_MOD_MS * 0.001f * sample_rate) * 2 + 4;
     int rv[FX_REVERB_LINES], ap[FX_REVERB_DIFFUSERS];
-    size_t total = 2 * ((size_t)st + ch + dl);
+    size_t total = 2 * ((size_t)st + ch + dl + fl);
     float *p;
 
     memset(f, 0, sizeof *f);
@@ -75,6 +86,7 @@ int fx_init(struct fx *f, float sample_rate)
         f->st_buf[c] = p; p += st;
         f->ch_buf[c] = p; p += ch;
         f->dl_buf[c] = p; p += dl;
+        f->fl_buf[c] = p; p += fl;
     }
     for (int i = 0; i < FX_REVERB_LINES; i++) {
         f->rv_line[i] = p; p += rv[i];
@@ -92,6 +104,8 @@ int fx_init(struct fx *f, float sample_rate)
     f->st_slice = -1;
     f->ch_mask = ch - 1;
     f->dl_mask = dl - 1;
+    f->fl_mask = fl - 1;
+    f->fl_time = -1.0f;
     f->dl_time = -1.0f;
     f->rv_scale = -1.0f;
     f->rng = 0x51ed270bu;
@@ -182,6 +196,118 @@ static void fx_crush(struct fx *f, const struct fx_params *p, float *left, float
         }
         left[i] += mix * (f->cr_hold[0] - left[i]);
         right[i] += mix * (f->cr_hold[1] - right[i]);
+    }
+}
+
+/* gentle saturation, x for small signals, about +-1.5 at most */
+static inline float soft_sat(float x)
+{
+    x = clampf(x, -3.0f, 3.0f);
+    return x * (27.0f + x * x) / (27.0f + 9.0f * x * x);
+}
+
+/* ---- PHASER ------------------------------------------------------------- */
+
+#define FX_PHASER_UPDATE 16   /* samples between coefficient updates (the sweep is slow) */
+
+static void fx_phaser(struct fx *f, const struct fx_params *p, float *left, float *right, int n)
+{
+    float mix = clampf(p->phaser_mix, 0.0f, 1.0f);
+    float dry = 1.0f - 0.5f * mix, wet = 0.5f * mix;
+    float res = 0.9f * clampf(p->phaser_res, 0.0f, 1.0f);
+    float makeup = 1.0f + 0.2f * mix * (1.0f - res);   /* the notches take a little level, resonance gives it back */
+    float depth = 3.0f * clampf(p->phaser_depth, 0.0f, 1.0f);
+    float centre = clampf(p->phaser_freq, 40.0f, 8000.0f);
+    float inc = clampf(p->phaser_rate_hz, 0.0f, 20.0f) / f->sample_rate;
+    float nyq = 0.45f * f->sample_rate;
+    int stages = p->phaser_stages <= 4 ? 4 : p->phaser_stages >= 12 ? 12 : p->phaser_stages >= 8 ? 8 : 6;
+    float *io[2] = {left, right};
+    float target[2];
+    float *step = f->ph_step;
+
+    if (!f->ph_on) {
+        /* switched on: start from silence, no stale ringing */
+        memset(f->ph_z, 0, sizeof f->ph_z);
+        f->ph_fb[0] = f->ph_fb[1] = 0.0f;
+        f->ph_count = 0;
+        f->ph_on = 1;
+    }
+    for (int i = 0; i < n; i++) {
+        if (f->ph_count <= 0) {
+            /* next coefficients, reached linearly over the next FX_PHASER_UPDATE samples */
+            for (int c = 0; c < 2; c++) {
+                float lfo = sine_lookup(f->ph_phase + 0.25f * (float)c);
+                float freq = clampf(centre * exp2f(depth * lfo), 20.0f, nyq);
+                float t = tanf(GRANA_PI * freq / f->sample_rate);
+
+                target[c] = (t - 1.0f) / (t + 1.0f);
+                if (f->ph_a[c] == 0.0f)
+                    f->ph_a[c] = target[c];
+                step[c] = (target[c] - f->ph_a[c]) / (float)FX_PHASER_UPDATE;
+            }
+            f->ph_count = FX_PHASER_UPDATE;
+        }
+        f->ph_count--;
+        for (int c = 0; c < 2; c++) {
+            float in = io[c][i];
+            float x = in + res * f->ph_fb[c];
+            float a = (f->ph_a[c] += step[c]);
+            float *z = f->ph_z[c];
+
+            for (int s = 0; s < stages; s++) {
+                float y = a * x + z[s];
+
+                z[s] = x - a * y;
+                x = y;
+            }
+            f->ph_fb[c] = soft_sat(x);
+            io[c][i] = (dry * in + wet * x) * makeup;
+        }
+        f->ph_phase += inc;
+        if (f->ph_phase >= 1.0f)
+            f->ph_phase -= 1.0f;
+    }
+}
+
+/* ---- FLANGER ------------------------------------------------------------ */
+
+static void fx_flanger(struct fx *f, const struct fx_params *p, float *left, float *right, int n)
+{
+    float mix = clampf(p->flanger_mix, 0.0f, 1.0f);
+    float dry = 1.0f - 0.5f * mix, wet = 0.5f * mix;
+    float fb = clampf(p->flanger_feedback, -0.95f, 0.95f);
+    float depth = 1.5f * clampf(p->flanger_depth, 0.0f, 1.0f);
+    float target = clampf(p->flanger_ms, 0.3f, 12.0f) * 0.001f * f->sample_rate;
+    float inc = clampf(p->flanger_rate_hz, 0.0f, 20.0f) / f->sample_rate;
+    float lp = 1.0f - expf(-GRANA_TWO_PI * 7000.0f / f->sample_rate);   /* the dark top of a bucket brigade */
+    float longest = (float)(f->fl_mask - 4);
+    float *io[2] = {left, right};
+
+    if (!f->fl_on) {
+        memset(f->fl_buf[0], 0, sizeof(float) * (size_t)(f->fl_mask + 1));
+        memset(f->fl_buf[1], 0, sizeof(float) * (size_t)(f->fl_mask + 1));
+        f->fl_lp[0] = f->fl_lp[1] = f->fl_fb[0] = f->fl_fb[1] = 0.0f;
+        f->fl_on = 1;
+    }
+    if (f->fl_time < 0.0f)
+        f->fl_time = target;
+
+    for (int i = 0; i < n; i++) {
+        f->fl_time += (target - f->fl_time) * 0.0005f;
+        for (int c = 0; c < 2; c++) {
+            float lfo = sine_lookup(f->fl_phase + 0.25f * (float)c);
+            float d = clampf(f->fl_time * exp2f(depth * lfo), 1.0f, longest);
+            float out = read_frac(f->fl_buf[c], f->fl_mask, f->fl_write, d);
+            float in = io[c][i];
+
+            f->fl_lp[c] += lp * (out - f->fl_lp[c]);
+            f->fl_buf[c][f->fl_write & f->fl_mask] = in + soft_sat(fb * f->fl_lp[c]);
+            io[c][i] = (dry * in + wet * out) * (1.0f + 0.2f * mix);
+        }
+        f->fl_write++;
+        f->fl_phase += inc;
+        if (f->fl_phase >= 1.0f)
+            f->fl_phase -= 1.0f;
     }
 }
 
@@ -347,6 +473,14 @@ void fx_process(struct fx *f, const struct fx_params *p, double bpm, double beat
     fx_stutter(f, p, bpm, beat, left, right, n);
     if (p->crush_mix > 0.0f)
         fx_crush(f, p, left, right, n);
+    if (p->phaser_mix > 0.0f)
+        fx_phaser(f, p, left, right, n);
+    else
+        f->ph_on = 0;
+    if (p->flanger_mix > 0.0f)
+        fx_flanger(f, p, left, right, n);
+    else
+        f->fl_on = 0;
     if (p->chorus_mix > 0.0f)
         fx_chorus(f, p, left, right, n);
     if (p->delay_mix > 0.0f)

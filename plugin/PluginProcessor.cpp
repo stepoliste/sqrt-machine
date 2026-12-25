@@ -163,6 +163,7 @@ void GranaProcessor::setTable (const spectrum_table& t)
         const juce::ScopedLock lock (tableLock);
         table = t;
     }
+    sourceEdited = true;
     const juce::SpinLock::ScopedLockType lock (engineLock);
     if (synth != nullptr)
         engine_publish_table (synth, &t);
@@ -184,11 +185,13 @@ void GranaProcessor::mutateTable()
     setTable (t);
 }
 
-void GranaProcessor::loadSource (int sourceIndex)
+void GranaProcessor::loadSource (int index)
 {
     spectrum_table t;
-    sources::build (sourceIndex, t);
+    sources::build (index, t);
     setTable (t);
+    sourceIndex = index;
+    sourceEdited = false;
 }
 
 // ---- programs and state ---------------------------------------------------
@@ -199,6 +202,8 @@ void GranaProcessor::setCurrentProgram (int index)
         return;
 
     currentProgram = index;
+    sourceIndex = presets::source (index);
+    sourceEdited = false;
     spectrum_table fresh;
     presets::apply (index, state, fresh);
     {
@@ -235,6 +240,10 @@ void GranaProcessor::getStateInformation (juce::MemoryBlock& destData)
         tree.setProperty ("table", encodeTable (table), nullptr);
     }
     tree.setProperty ("program", currentProgram, nullptr);
+    // by name: the menu order may change between versions
+    tree.setProperty ("source", sources::names()[sourceIndex.load()], nullptr);
+    tree.setProperty ("sourceEdited", sourceEdited.load(), nullptr);
+    tree.setProperty ("effectsOpen", effectsOpen.load(), nullptr);
 
     if (auto xml = tree.createXml())
         copyXmlToBinary (*xml, destData);
@@ -252,6 +261,12 @@ void GranaProcessor::setStateInformation (const void* data, int sizeInBytes)
     const juce::String text = tree.hasProperty ("table") ? tree.getProperty ("table").toString()
                                                          : oldScenes.getProperty ("s0").toString();
     currentProgram = tree.getProperty ("program", 0);
+    sourceIndex = sources::names().indexOf (tree.getProperty ("source").toString());   // -1: older projects
+    sourceEdited = (bool) tree.getProperty ("sourceEdited", false);
+    tree.removeProperty ("source", nullptr);
+    tree.removeProperty ("sourceEdited", nullptr);
+    effectsOpen = (bool) tree.getProperty ("effectsOpen", false);
+    tree.removeProperty ("effectsOpen", nullptr);
     tree.removeChild (oldScenes, nullptr);
     tree.removeProperty ("table", nullptr);
     tree.removeProperty ("editScene", nullptr);

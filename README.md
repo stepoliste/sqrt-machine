@@ -56,12 +56,24 @@ To reuse an existing JUCE checkout: `-DJUCE_DIR=/path/to/JUCE`.
   **Whisper** (random phases: it becomes breath), **Robot** (locked phases: metallic buzz). OCTAVE, SMOOTH, CRUSH and
   LOSSY work in every mode; FREEZE freezes the input and the mode keeps working on it. With RATE Off the modes other
   than Hold use one beat.
-- **SOURCE** loads a starting spectrum (36 sources in groups: Waves, Organs & voices, Metal & glass, Spectral, Chords);
+- **SOURCE** shows the name of the starting spectrum (with * if you redrew it afterwards). The < > arrows (or the
+  wheel) load the previous or next one, a click on the name opens the list: 77 sources in groups (Waves, Spectral,
+  Organs & voices, Metal & glass, Chords). The project remembers the source by name;
   **MUTATE** varies it at random; **FREEZE** freezes the grain buffer and the artifacts spectrum.
-- **Program < 01 >**: 34 presets (pads, drones, bells, glitch, arpeggios and spectral modes; click the number for the list). The state (parameters and
+- **Program < 01 >**: 61 presets sorted by type in the list (click the number): Pads, Impacts (a dry attack on a full,
+  dark chord that then fades, like a cinematic hit), Plucks, Bells & metal, Arps & glitch. The state (parameters and
   drawn partials) is saved with the project. Projects saved with the older 4-scene version reopen with scene 1.
 - Values: drag up/down (shift = fine), mouse wheel, double-click = default value. The window resizes from the corner.
 - **Filter**: Low 12, Low 24, Band, High, Notch, with DRIVE (saturation before the filter), envelope and key tracking.
+- **Pitch > VOICES**: Poly (8 voices), Mono (one voice, every note retriggers), Legato (one voice, legato notes glide
+  with no new attack). In Mono and Legato releasing a key goes back to the last one still held. **GLIDE** is the glide
+  time (ms); in Poly every new voice starts from the last note.
+- **EFFECTS** (the bar at the bottom): a click opens or closes the drawer with all the effects; when closed, the bar
+  says which ones are on. Chain: ST (stutter) > CR (bitcrush) > **Phaser** > **Flanger** > CHR > DLY > RVB > OUT.
+  **Phaser** (analog pedal style): STAGES 4/6/8/12, RATE, SWEEP (± 3 octaves), FREQ (centre), RES (feedback with soft
+  saturation), MIX. **Flanger** (bucket-brigade style): TIME 0.3-12 ms (short = jet, long = chorus), RATE, SWEEP,
+  FEEDBK positive (metallic) or negative (hollow), MIX; the feedback goes through a low-pass and a soft saturation, like
+  analog delays. The window gets taller when the drawer is open, and its state is saved with the project.
 - Sustain pedal supported.
 
 ## Structure
@@ -108,7 +120,7 @@ once per block, grain-by-grain granular, FFT with fast atan2/sine, effects skipp
 | `spectrum.*` | drawable partial tables; init sine/saw/square/bell/chord; `mutate` (MUTATE button); render with stretch, tilt, odd/even, sieve, count |
 | `granular.*` | per-voice grain cloud: **live** source (the voice itself, freezable) or **sample** |
 | `artifacts.*` | STFT with 7 modes (hold, bloom, shuffle, echo, rewind, whisper, robot), freeze, octave (±4 octaves), smooth, spectral crush, scramble, lossy |
-| `fx.*` | **ST** tempo-synced stutter (size, chance, reverse), **CR** bitcrush (bits, down, mix), **CHR** chorus (one knob + rate), **DLY** tempo-synced ping-pong (time, feedback, tone, mix), **RVB** modulated 8-line FDN (size up to ~40 s, damp, mix), **OUT** width |
+| `fx.*` | **ST** tempo-synced stutter (size, chance, reverse), **CR** bitcrush (bits, down, mix), **PHASER** (4-12 all-passes with resonance), **FLANGER** (modulated delay with ± feedback), **CHR** chorus (one knob + rate), **DLY** tempo-synced ping-pong (time, feedback, tone, mix), **RVB** modulated 8-line FDN (size up to ~40 s, damp, mix), **OUT** width |
 | `fft.*` | iterative radix-2 FFT |
 | `engine.*` | 8 voices, SIMD oscillator bank, harmonic arpeggiator, glide, bend, amp and filter ADSR, SVF filter Low 12/Low 24/Band/High/Notch with drive and key tracking, 2 LFOs, effects chain |
 
@@ -128,9 +140,9 @@ No allocations and no blocking locks on the audio thread.
 | file | what it does |
 |---|---|
 | `Params.*` | all parameters (APVTS, automatable) and the lock-free read into `engine_params` |
-| `Presets.*` | the 34 programs and the SOURCE menu sources |
+| `Presets.*` | the 61 programs (sorted by type) and the 77 SOURCE menu sources |
 | `PluginProcessor.*` | MIDI voices and sustain, BPM and song position from the DAW, saved state (parameters + drawn partials) |
-| `PluginEditor.*` | the window: prototype layout (1280×696), scalable |
+| `PluginEditor.*` | the window: prototype layout (1280×626, 1280×822 with the effects drawer open), scalable |
 | `Widgets.*` | "classic Mac" look: striped panels, value boxes, menus, partial editor, arpeggiator display |
 
 The font is ChicagoFLF (`resources/ChicagoFLF.ttf`, public domain, by Robin Casady). To use another font just

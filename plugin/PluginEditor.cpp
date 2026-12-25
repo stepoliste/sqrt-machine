@@ -8,7 +8,8 @@ constexpr int titleBarHeight = 20;
 constexpr int topBarBottom = 52;
 constexpr int row1Y = 58, row1H = 150;
 constexpr int rowH = 90;
-constexpr int rowY[5] { 214, 310, 406, 502, 598 };
+constexpr int rowY[6] { 214, 310, 406, 502, 626, 722 };
+constexpr int drawerY = 598;
 constexpr int arpWidth = 300;
 const char* const productTitle = "SQRT MACHINE";
 } // namespace
@@ -38,17 +39,15 @@ GranaEditor::GranaEditor (GranaProcessor& p) : AudioProcessorEditor (p), proc (p
 {
     setLookAndFeel (&lookAndFeel);
     addAndMakeVisible (content);
-    content.setBounds (0, 0, designWidth, designHeight);
+    content.setBounds (0, 0, designWidth, closedHeight);
 
     buildRows();
 
     tooltips = std::make_unique<juce::TooltipWindow> (&content, 700);
 
     setResizable (true, true);
-    setResizeLimits (designWidth * 6 / 10, designHeight * 6 / 10, designWidth * 2, designHeight * 2);
-    if (auto* c = getConstrainer())
-        c->setFixedAspectRatio ((double) designWidth / (double) designHeight);
-    setSize (designWidth, designHeight);
+    drawerOpen = ! proc.effectsOpen.load();   // force the first update
+    setDrawerOpen (proc.effectsOpen.load());
 
     timerCallback();   // first paint already shows the real state
     startTimerHz (30);
@@ -64,6 +63,48 @@ GranaEditor::~GranaEditor()
 void GranaEditor::paint (juce::Graphics& g)
 {
     g.fillAll (retro::paper);
+}
+
+void GranaEditor::setDrawerOpen (bool open)
+{
+    const bool changed = open != drawerOpen;
+    drawerOpen = open;
+    proc.effectsOpen = open;
+    drawerBar->setOpen (open);
+    for (int r = 4; r < numRows; ++r)
+        for (auto& pr : rows[r])
+        {
+            pr.panel->setVisible (open);
+            for (auto& item : pr.items)
+                for (auto* c : { item.first, item.second })
+                    if (c != nullptr)
+                        c->setVisible (open);
+        }
+    if (! changed)
+        return;
+
+    // the window grows or shrinks at the bottom, at the same scale
+    const int h = open ? openHeight : closedHeight;
+    const float scale = getWidth() > 0 ? (float) getWidth() / (float) designWidth : 1.0f;
+    content.setSize (designWidth, h);
+    setResizeLimits (designWidth * 6 / 10, h * 6 / 10, designWidth * 2, h * 2);
+    if (auto* c = getConstrainer())
+        c->setFixedAspectRatio ((double) designWidth / (double) h);
+    setSize (juce::roundToInt (scale * (float) designWidth), juce::roundToInt (scale * (float) h));
+}
+
+juce::String GranaEditor::effectsSummary()
+{
+    auto on = [this] (const char* id) { return param (id).getValue() > 0.0f; };
+    juce::StringArray used;
+    if (on ("st_chance")) used.add ("STUTTER");
+    if (on ("cr_mix")) used.add ("CRUSH");
+    if (on ("ph_mix")) used.add ("PHASER");
+    if (on ("fl_mix")) used.add ("FLANGER");
+    if (on ("chr_mix")) used.add ("CHORUS");
+    if (on ("dly_mix")) used.add ("DELAY");
+    if (on ("rvb_mix")) used.add ("REVERB");
+    return used.isEmpty() ? juce::String ("all off") : "on: " + used.joinIntoString ("  ");
 }
 
 void GranaEditor::resized()
@@ -104,8 +145,10 @@ void GranaEditor::buildRows()
                          "Strike (all at once, mallet), Rain (random drops), Sweep (a gliding spotlight)");
     arpRate = &choice ("arp_rate", "RATE");
     arpRate->setTooltip ("One step, in time with the song");
-    arpScreen = &make<ArpScreen> (proc, param ("arp_mode"));
-    arpScreen->setTooltip ("The drawn partials from low to high, as the arpeggio strikes them");
+    arpScreen = &make<ArpScreen> (proc, param ("arp_mode"), param ("arp_low"), param ("arp_high"));
+    arpScreen->setTooltip ("The drawn partials by pitch, lit as they are struck. Drag across to draw the region "
+                           "the arpeggio plays (the others keep sounding as drawn), drag an edge to move it, "
+                           "double-click for all");
     arpKnobs[0] = &knob ("arp_decay", "DECAY");
     arpKnobs[0]->setTooltip ("How long a struck partial rings (Strike: the high ones ring shorter)");
     arpKnobs[1] = &knob ("arp_bed", "BED");
@@ -118,12 +161,16 @@ void GranaEditor::buildRows()
 
     // ---- row 2: Spectrum, Colour, FFT // Artifacts
     {
-        auto& source = make<ChoiceBox> ("SOURCE", "Load...", sources::names(), [this] (int i)
+        auto& source = make<ChoiceBox> ("SOURCE", "Drawn", sources::names(), [this] (int i)
         {
             proc.loadSource (i);
             partialEditor->reload();
+            showSource();
         });
-        source.setTooltip ("Replace the drawn partials with a starting spectrum");
+        sourceBox = &source;
+        source.enableArrows (sources::names().size() - 1);   // the arrows skip the last item, Clear
+        source.setTooltip ("The spectrum the drawn partials start from (* = redrawn since). "
+                           "< > load the previous or next one, click the name for the list");
         {
             std::vector<ChoiceBox::Section> groups;
             for (const auto& section : sources::sections())
@@ -146,7 +193,7 @@ void GranaEditor::buildRows()
 
 
         Row row {
-            { &panel ("Spectrum"), { { &source, nullptr, 1.9f, true }, { &knob ("spec_level", "LEVEL") },
+            { &panel ("Spectrum"), { { &source, nullptr, 2.4f, true }, { &knob ("spec_level", "LEVEL") },
                                      { &knob ("spec_partials", "PARTIALS") }, { &knob ("spec_stretch", "STRETCH") },
                                      { &knob ("spec_shift", "SHIFT") }, { &knob ("spec_tilt", "TILT") },
                                      { &sub }, { &subOct } } },
@@ -175,14 +222,20 @@ void GranaEditor::buildRows()
     };
 
     // ---- row 4: Amp Env, Filter Env, Pitch
+    auto& voiceMode = choice ("pit_mode", "VOICES");
+    voiceMode.setTooltip ("Poly: 8 voices. Mono: one voice, every note attacks. Legato: one voice, overlapping notes "
+                          "slide without a new attack. Releasing a key goes back to the one still held");
+    auto& glide = knob ("pit_glide", "GLIDE");
+    glide.setTooltip ("Time to slide from the last note to the new one (ms). Mono and Legato glide like a "
+                      "monosynth; Poly glides each new voice from the last note");
     rows[2] = Row {
         { &panel ("Amp Env"), { { &knob ("amp_attack", "ATTACK") }, { &knob ("amp_decay", "DECAY") },
                                 { &knob ("amp_sustain", "SUSTAIN") }, { &knob ("amp_release", "RELEASE") },
                                 { &knob ("amp_velo", "VELO") }, { &knob ("amp_pluck", "PLUCK") } } },
         { &panel ("Filter Env"), { { &knob ("fen_attack", "ATTACK") }, { &knob ("fen_decay", "DECAY") },
                                    { &knob ("fen_sustain", "SUSTAIN") }, { &knob ("fen_release", "RELEASE") } } },
-        { &panel ("Pitch"), { { &knob ("pit_coarse", "COARSE") }, { &knob ("pit_fine", "FINE") },
-                              { &knob ("pit_glide", "GLIDE") }, { &knob ("pit_bend", "BEND") } } },
+        { &panel ("Pitch"), { { &voiceMode, nullptr, 1.9f, true }, { &knob ("pit_coarse", "COARSE") },
+                              { &knob ("pit_fine", "FINE") }, { &glide }, { &knob ("pit_bend", "BEND") } } },
     };
 
     // ---- row 5: LFO 1, LFO 2 (same destinations; the two add up)
@@ -200,12 +253,34 @@ void GranaEditor::buildRows()
         rows[3] = Row { lfoPanel ("LFO 1", "lfo_"), lfoPanel ("LFO 2", "lfo2_") };
     }
 
-    // ---- row 6: ST, CR, CHR, DLY, RVB, OUT
-    rows[4] = Row {
+    // ---- effects drawer: a bar that folds two rows of effects in and out
+    drawerBar = &make<DrawerBar> ("EFFECTS");
+    drawerBar->setTooltip ("Click to fold the effects out or in");
+    drawerBar->onToggle = [this] { setDrawerOpen (! drawerOpen); };
+    {
+        auto& stages = choice ("ph_stages", "STAGES");
+        stages.setTooltip ("All-pass stages: 4 and 6 soft and vocal, 8 and 12 deep and swirling");
+        auto& phRes = knob ("ph_res", "RES");
+        phRes.setTooltip ("Feedback: sharper, singing notches");
+        auto& phFreq = knob ("ph_freq", "FREQ");
+        phFreq.setTooltip ("Centre of the sweep");
+        auto& flFb = knob ("fl_feedback", "FEEDBK");
+        flFb.setTooltip ("Positive: metallic and ringing. Negative: hollow");
+        auto& flTime = knob ("fl_time", "TIME");
+        flTime.setTooltip ("Delay in ms: short = jet flanging, long = chorus and slapback");
+        rows[4] = Row {
+            { &panel ("Phaser", true), { { &stages, nullptr, 1.9f, true }, { &knob ("ph_rate", "RATE") },
+                                         { &knob ("ph_depth", "SWEEP") }, { &phFreq }, { &phRes },
+                                         { &knob ("ph_mix", "MIX") } } },
+            { &panel ("Flanger", true), { { &flTime }, { &knob ("fl_rate", "RATE") }, { &knob ("fl_depth", "SWEEP") },
+                                          { &flFb }, { &knob ("fl_mix", "MIX") } } },
+            { &panel ("CHR"), { { &knob ("chr_mix", "CHORUS") }, { &knob ("chr_rate", "RATE") } } },
+        };
+    }
+    rows[5] = Row {
         { &panel ("ST", true), { { &choice ("st_size", "SIZE"), nullptr, 1.9f, true }, { &knob ("st_chance", "CHANCE") },
                                  { &knob ("st_reverse", "REVERSE") } } },
         { &panel ("CR"), { { &knob ("cr_bits", "BITS") }, { &knob ("cr_down", "DOWN") }, { &knob ("cr_mix", "MIX") } } },
-        { &panel ("CHR"), { { &knob ("chr_mix", "CHORUS") }, { &knob ("chr_rate", "RATE") } } },
         { &panel ("DLY"), { { &choice ("dly_time", "TIME"), nullptr, 1.9f, true }, { &knob ("dly_feedback", "FEEDBK") },
                             { &knob ("dly_tone", "TONE") }, { &knob ("dly_mix", "MIX") } } },
         { &panel ("RVB"), { { &knob ("rvb_size", "SIZE") }, { &knob ("rvb_damp", "DAMP") }, { &knob ("rvb_mix", "MIX") } } },
@@ -218,6 +293,7 @@ void GranaEditor::buildRows()
             component->toBack();
 
     layoutTop();
+    drawerBar->setBounds (margin, drawerY, designWidth - 2 * margin, DrawerBar::height);
     for (int r = 0; r < numRows; ++r)
         layoutRow (rows[r], rowY[r], rowH);
 }
@@ -308,9 +384,22 @@ void GranaEditor::stepProgram (int delta)
 void GranaEditor::showProgramMenu()
 {
     juce::PopupMenu menu;
+    const auto sections = presets::sections();
     for (int i = 0; i < proc.getNumPrograms(); ++i)
+    {
+        for (const auto& [first, title] : sections)
+            if (first == i)
+            {
+                if (i > 0 && title.isNotEmpty() && (title == "Impacts" || title == "Bells & metal"))
+                    menu.addColumnBreak();
+                if (title.isNotEmpty())
+                    menu.addSectionHeader (title);
+                else if (i > 0)
+                    menu.addSeparator();
+            }
         menu.addItem (i + 1, juce::String (i + 1).paddedLeft ('0', 2) + "  " + proc.getProgramName (i), true,
                       i == proc.getCurrentProgram());
+    }
     juce::Component::SafePointer<GranaEditor> safe (this);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (content.localAreaToGlobal (programBox)),
                         [safe] (int result)
@@ -320,9 +409,16 @@ void GranaEditor::showProgramMenu()
                         });
 }
 
+void GranaEditor::showSource()
+{
+    sourceBox->setCurrent (proc.getSourceIndex(), proc.isSourceEdited() ? " *" : "");
+}
+
 void GranaEditor::timerCallback()
 {
     arpScreen->refresh();
+    showSource();
+    drawerBar->setSummary (drawerOpen ? juce::String() : effectsSummary());
     if (proc.getTableVersion() != shownTableVersion)
     {
         shownTableVersion = proc.getTableVersion();
